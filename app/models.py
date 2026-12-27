@@ -1,0 +1,71 @@
+from datetime import date, datetime
+
+from sqlalchemy import (
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(100))
+    batch: Mapped[int] = mapped_column(Integer)
+    cgpa: Mapped[float] = mapped_column(Float)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    reminders: Mapped[list["Reminder"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class Drive(Base):
+    __tablename__ = "drives"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company: Mapped[str] = mapped_column(String(120), index=True)
+    role: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(String(1000))
+    min_cgpa: Mapped[float] = mapped_column(Float)
+    eligible_batches: Mapped[list[int]] = mapped_column(JSON)
+    deadline: Mapped[date] = mapped_column(Date, index=True)
+    package_lpa: Mapped[float | None] = mapped_column(Float, nullable=True)
+    active: Mapped[bool] = mapped_column(default=True)
+
+    reminders: Mapped[list["Reminder"]] = relationship(
+        back_populates="drive", cascade="all, delete-orphan"
+    )
+
+
+class Reminder(Base):
+    __tablename__ = "reminders"
+    __table_args__ = (
+        UniqueConstraint("user_id", "drive_id", name="uq_reminders_user_drive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    drive_id: Mapped[int] = mapped_column(ForeignKey("drives.id", ondelete="CASCADE"))
+    job_id: Mapped[str] = mapped_column(String(100), unique=True)
+    confirmation_job_id: Mapped[str | None] = mapped_column(
+        String(100), unique=True, index=True, nullable=True
+    )
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship(back_populates="reminders")
+    drive: Mapped[Drive] = relationship(back_populates="reminders")

@@ -1,0 +1,105 @@
+# Placement Drive Tracker
+
+A student-facing placement dashboard that matches a student's graduating batch and CGPA against active company drives, shows application deadlines, and schedules email reminders.
+
+## Stack
+
+- FastAPI + SQLAlchemy + Alembic
+- PostgreSQL for student profiles, drive criteria, and scheduled reminder records
+- Redis for short-lived eligibility-result caching and the reminder queue
+- RQ worker for reminder confirmation and deadline emails
+- Responsive HTML/CSS/JavaScript frontend
+- Docker Compose for local services
+
+## Requirements
+
+- Docker Desktop with Docker Compose v2
+- A modern browser
+- For real Gmail delivery: a Google account with 2-Step Verification and a Google App Password
+
+## Run locally with Docker
+
+1. Copy `.env.example` to `.env`. Set `JWT_SECRET` to a unique random value of at least 32 characters and change `POSTGRES_PASSWORD` from its example value.
+2. The included Mailpit inbox captures emails locally at [http://localhost:8025](http://localhost:8025). To use Gmail, set these values in `.env`:
+
+   ```dotenv
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_STARTTLS=true
+   SMTP_USERNAME=your-address@gmail.com
+   SMTP_PASSWORD=your-google-app-password
+   MAIL_FROM=Placement Drive Tracker <your-address@gmail.com>
+   ```
+
+   Create an App Password in your Google Account's Security settings after enabling 2-Step Verification. Use the App Password, not your normal Google password. Never commit `.env` or share your App Password.
+
+   The worker retries failed sends three times.
+3. Start the services:
+
+   ```sh
+   export PATH="$HOME/.docker/bin:$PATH"  # Docker Desktop CLI, if `docker` is not on PATH
+   docker compose up --build
+   ```
+
+4. Open [http://localhost:8000](http://localhost:8000). The API reference is at [http://localhost:8000/docs](http://localhost:8000/docs).
+
+Compose starts PostgreSQL, Redis, the local Mailpit inbox, the API, and the reminder worker; it applies the database migration (including three fictional sample drives). Clicking **Remind me** queues a confirmation email immediately and a follow-up reminder for 9:00 AM UTC on the day before the drive deadline. With the default Mailpit settings, inspect locally captured emails at [http://localhost:8025](http://localhost:8025); with Gmail configured, emails are sent to the address on the student's account.
+
+Open [http://localhost:8000](http://localhost:8000), choose **Create account**, and enter a name, college email, graduation batch, CGPA, and password. For a quick walkthrough, use batch `2027` and CGPA `7.0`; the sample drives will show both eligible and ineligible matches. Use the sun/moon button to switch between light and dark themes.
+
+To stop the services, run `docker compose down`. To stop and remove the local database volume as well, run `docker compose down -v` (this permanently deletes local database data).
+
+## Run a local preview without Docker
+
+For UI and API development on a machine without Docker, use the bundled SQLite preview mode. It persists data in `placement.db`, bypasses Redis caching, and disables reminder scheduling; PostgreSQL, Redis caching, and email reminders are available through Docker Compose.
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+export DATABASE_URL=sqlite:///./placement.db
+export REDIS_ENABLED=false
+export JWT_SECRET=local-preview-secret-change-before-deploy
+.venv/bin/alembic upgrade head
+.venv/bin/uvicorn app.main:app --reload
+```
+
+Open [http://localhost:8000](http://localhost:8000); the migration seeds the same sample drives.
+
+## Eligibility rules
+
+- A student's CGPA must meet or exceed the drive's minimum.
+- If a drive lists eligible batches, the student's batch must be included.
+- An empty batch list means the drive is open to all batches.
+- The dashboard includes all active drives, including past deadlines, and labels expired deadlines as closed.
+
+## API overview
+
+- `POST /api/auth/register`, `POST /api/auth/login` — create an account or obtain a bearer token.
+- `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile.
+- `GET /api/drives` — list active drives with profile-specific eligibility and deadline details.
+- `POST /api/drives/{drive_id}/reminders` — queue an immediate schedule-confirmation email and a follow-up reminder for the day before the deadline.
+- `GET /api/health` — check PostgreSQL and Redis connectivity.
+
+Eligibility results are cached in Redis for 60 seconds per batch/CGPA profile. Passwords are Argon2-hashed; API access tokens expire after the configured `ACCESS_TOKEN_MINUTES`.
+
+## Tests
+
+```sh
+python -m unittest discover -s tests
+```
+
+## Configuration
+
+Docker Compose reads settings from `.env`. Start with `.env.example`; keep real credentials in the ignored `.env` file. Important settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `JWT_SECRET` | Secret used to sign access tokens; use a random value of at least 32 characters. |
+| `POSTGRES_PASSWORD` | Local PostgreSQL password used by Compose. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS` | Email server and transport settings. |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login; use a provider-specific app password where required. |
+| `MAIL_FROM` | Sender name and address displayed in email. |
+
+## Production notes
+
+Use unique random secrets and strong database credentials, configure a trusted SMTP provider, and restrict service ports before deployment. The included secrets are example values for a local development setup only. The sample drive records are fictional and should be replaced with verified campus placement data.

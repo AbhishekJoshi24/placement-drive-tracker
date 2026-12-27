@@ -1,0 +1,310 @@
+import json
+from datetime import datetime, time, timedelta, timezone
+
+import jwt
+from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
+from jwt import InvalidTokenError
+from redis import Redis
+from redis.exceptions import RedisError
+from rq import Queue, Retry
+from rq.exceptions import DuplicateJobError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db
+from app.eligibility import evaluate_eligibility
+from app.models import Drive, Reminder, User
+from app.schemas import (
+    DriveResponse,
+    LoginRequest,
+    ProfileUpdate,
+    RegisterRequest,
+    ReminderResponse,
+    TokenResponse,
+    UserResponse,
+)
+from app.security import ALGORITHM, create_access_token, hash_password, verify_password
+
+app = FastAPI(title="Placement Drive Tracker", version="1.0.0")
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+bearer_scheme = HTTPBearer(auto_error=False)
+redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
+queue_redis_client = Redis.from_url(settings.redis_url)
+
+
+@app.get("/", include_in_schema=False)
+def home() -> FileResponse:
+    return FileResponse("app/static/index.html")
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    credentials_error = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired access token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None:
+        raise credentials_error
+    try:
+        payload = jwt.decode(
+            credentials.credentials, settings.jwt_secret, algorithms=[ALGORITHM]
+        )
+        subject = payload.get("sub")
+        user_id = int(subject)
+    except (InvalidTokenError, TypeError, ValueError):
+        raise credentials_error from None
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise credentials_error
+    return user
+
+
+@app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
+def register(request: RegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    user = User(
+        email=request.email,
+        full_name=request.full_name,
+        batch=request.batch,
+        cgpa=request.cgpa,
+        password_hash=hash_password(request.password),
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An account with this email already exists.") from None
+    db.refresh(user)
+    return TokenResponse(access_token=create_access_token(user.id))
+
+
+@app.post("/api/auth/login", response_model=TokenResponse)
+def login(request: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    user = db.scalar(select(User).where(User.email == request.email))
+    if user is None or not verify_password(request.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    return TokenResponse(access_token=create_access_token(user.id))
+
+
+@app.get("/api/me", response_model=UserResponse)
+def get_profile(user: User = Depends(get_current_user)) -> User:
+    return user
+
+
+@app.patch("/api/me", response_model=UserResponse)
+def update_profile(
+    request: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> User:
+    updates = request.model_dump(exclude_unset=True)
+    if any(value is None for value in updates.values()):
+        raise HTTPException(status_code=422, detail="Profile fields must not be null.")
+    if "full_name" in updates and not updates["full_name"]:
+        raise HTTPException(status_code=422, detail="Name must not be blank.")
+    for field, value in updates.items():
+        setattr(user, field, value)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.get("/api/drives", response_model=list[DriveResponse])
+def list_drives(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[DriveResponse]:
+    cache_key = f"drives:v1:{user.batch}:{user.cgpa.hex()}"
+    if settings.redis_enabled:
+        try:
+            cached = redis_client.get(cache_key)
+        except RedisError:
+            raise HTTPException(status_code=503, detail="Eligibility cache is unavailable.") from None
+        if cached:
+            return [DriveResponse.model_validate(item) for item in json.loads(cached)]
+
+    drives = db.scalars(
+        select(Drive).where(Drive.active.is_(True)).order_by(Drive.deadline, Drive.company)
+    ).all()
+    results = []
+    for drive in drives:
+        eligible, note = evaluate_eligibility(
+            batch=user.batch,
+            cgpa=user.cgpa,
+            min_cgpa=drive.min_cgpa,
+            eligible_batches=drive.eligible_batches,
+        )
+        results.append(
+            DriveResponse(
+                id=drive.id,
+                company=drive.company,
+                role=drive.role,
+                description=drive.description,
+                min_cgpa=drive.min_cgpa,
+                eligible_batches=drive.eligible_batches,
+                deadline=drive.deadline,
+                package_lpa=drive.package_lpa,
+                eligible=eligible,
+                eligibility_note=note,
+            )
+        )
+    if settings.redis_enabled:
+        try:
+            redis_client.setex(
+                cache_key, 60, json.dumps([item.model_dump(mode="json") for item in results])
+            )
+        except RedisError:
+            raise HTTPException(status_code=503, detail="Eligibility cache is unavailable.") from None
+    return results
+
+
+@app.post(
+    "/api/drives/{drive_id}/reminders",
+    response_model=ReminderResponse,
+    status_code=202,
+)
+def create_reminder(
+    drive_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ReminderResponse:
+    drive = db.get(Drive, drive_id)
+    if drive is None or not drive.active:
+        raise HTTPException(status_code=404, detail="Drive not found.")
+    if not settings.redis_enabled or not settings.smtp_host:
+        raise HTTPException(status_code=503, detail="Email reminders are not configured.")
+    reminder = db.scalar(
+        select(Reminder).where(
+            Reminder.user_id == user.id, Reminder.drive_id == drive.id
+        )
+    )
+
+    job_id = f"reminder-{user.id}-{drive.id}"
+    confirmation_job_id = f"reminder-confirmation-{user.id}-{drive.id}"
+    queue = Queue("reminders", connection=queue_redis_client)
+
+    if reminder is not None:
+        if reminder.confirmation_job_id:
+            return ReminderResponse(
+                job_id=reminder.job_id,
+                confirmation_job_id=reminder.confirmation_job_id,
+                scheduled_for=reminder.scheduled_for,
+                already_scheduled=True,
+                confirmation_queued=False,
+            )
+
+        confirmation_pipeline = queue_redis_client.pipeline()
+        try:
+            queue.enqueue(
+                "app.reminders.send_confirmation",
+                user.email,
+                user.full_name,
+                drive.company,
+                drive.role,
+                drive.deadline.isoformat(),
+                reminder.scheduled_for.isoformat(),
+                job_id=confirmation_job_id,
+                retry=Retry(max=3, interval=[60, 300, 900]),
+                pipeline=confirmation_pipeline,
+            )
+            confirmation_pipeline.execute()
+        except DuplicateJobError:
+            raise HTTPException(status_code=409, detail="Confirmation email is already queued.") from None
+        except RedisError:
+            raise HTTPException(status_code=503, detail="Reminder queue is unavailable.") from None
+
+        reminder.confirmation_job_id = confirmation_job_id
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="A reminder is already scheduled.") from None
+        return ReminderResponse(
+            job_id=reminder.job_id,
+            confirmation_job_id=confirmation_job_id,
+            scheduled_for=reminder.scheduled_for,
+            already_scheduled=True,
+            confirmation_queued=True,
+        )
+
+    scheduled_for = datetime.combine(
+        drive.deadline - timedelta(days=1), time(hour=9), tzinfo=timezone.utc
+    )
+    if scheduled_for <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This drive's reminder time has passed.")
+
+    reminder = Reminder(
+        user_id=user.id,
+        drive_id=drive.id,
+        job_id=job_id,
+        confirmation_job_id=confirmation_job_id,
+        scheduled_for=scheduled_for,
+    )
+    db.add(reminder)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A reminder is already scheduled.") from None
+
+    queue_pipeline = queue_redis_client.pipeline()
+    try:
+        queue.enqueue(
+            "app.reminders.send_confirmation",
+            user.email,
+            user.full_name,
+            drive.company,
+            drive.role,
+            drive.deadline.isoformat(),
+            scheduled_for.isoformat(),
+            job_id=confirmation_job_id,
+            retry=Retry(max=3, interval=[60, 300, 900]),
+            pipeline=queue_pipeline,
+        )
+        queue.enqueue_at(
+            scheduled_for,
+            "app.reminders.send_reminder",
+            user.email,
+            user.full_name,
+            drive.company,
+            drive.role,
+            drive.deadline.isoformat(),
+            job_id=job_id,
+            retry=Retry(max=3, interval=[60, 300, 900]),
+            pipeline=queue_pipeline,
+        )
+        queue_pipeline.execute()
+    except DuplicateJobError:
+        db.delete(reminder)
+        db.commit()
+        raise HTTPException(status_code=409, detail="A reminder is already scheduled.") from None
+    except RedisError:
+        db.delete(reminder)
+        db.commit()
+        raise HTTPException(status_code=503, detail="Reminder queue is unavailable.") from None
+
+    return ReminderResponse(
+        job_id=job_id,
+        confirmation_job_id=confirmation_job_id,
+        scheduled_for=scheduled_for,
+        already_scheduled=False,
+        confirmation_queued=True,
+    )
+
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)) -> dict[str, str]:
+    db.execute(select(1))
+    if not settings.redis_enabled:
+        return {"status": "ok", "cache": "disabled"}
+    try:
+        redis_client.ping()
+    except RedisError:
+        raise HTTPException(status_code=503, detail="Redis is unavailable.") from None
+    return {"status": "ok", "cache": "connected"}

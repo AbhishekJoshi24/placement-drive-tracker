@@ -1,0 +1,348 @@
+import unittest
+from datetime import date, datetime, time, timedelta, timezone
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app import main
+from app.database import Base
+from app.models import Drive, User
+from app.schemas import LoginRequest, ProfileUpdate, RegisterRequest
+
+
+class MemoryCache:
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+
+    def get(self, key: str) -> str | None:
+        return self.values.get(key)
+
+    def setex(self, key: str, _ttl: int, value: str) -> None:
+        self.values[key] = value
+
+
+class MemoryPipeline:
+    def __init__(self, events: dict) -> None:
+        self.events = events
+
+    def execute(self) -> None:
+        self.events["pipeline_executed"] = True
+
+
+class MemoryQueueConnection:
+    def __init__(self, events: dict) -> None:
+        self.events = events
+
+    def pipeline(self) -> MemoryPipeline:
+        return MemoryPipeline(self.events)
+
+
+class ApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.engine = create_engine("sqlite://")
+        Base.metadata.create_all(self.engine)
+        self.db = Session(self.engine)
+
+    def tearDown(self) -> None:
+        self.db.close()
+        self.engine.dispose()
+
+    def create_student(self) -> User:
+        request = RegisterRequest(
+            email="STUDENT@EXAMPLE.COM",
+            full_name="  Aanya Sharma  ",
+            batch=2027,
+            cgpa=8.0,
+            password="strong-password",
+        )
+        main.register(request, self.db)
+        return self.db.query(main.User).filter_by(email="student@example.com").one()
+
+    def test_registration_normalizes_email_and_hashes_password(self) -> None:
+        user = self.create_student()
+
+        self.assertEqual(user.full_name, "Aanya Sharma")
+        self.assertNotEqual(user.password_hash, "strong-password")
+        self.assertTrue(main.verify_password("strong-password", user.password_hash))
+
+    def test_duplicate_registration_returns_conflict(self) -> None:
+        self.create_student()
+
+        with self.assertRaises(HTTPException) as caught:
+            main.register(
+                RegisterRequest(
+                    email="student@example.com",
+                    full_name="Another Student",
+                    batch=2027,
+                    cgpa=8.0,
+                    password="another-password",
+                ),
+                self.db,
+            )
+
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_login_rejects_incorrect_password(self) -> None:
+        self.create_student()
+
+        with self.assertRaises(HTTPException) as caught:
+            main.login(
+                LoginRequest(email="student@example.com", password="wrong-password"),
+                self.db,
+            )
+
+        self.assertEqual(caught.exception.status_code, 401)
+
+    def test_profile_does_not_accept_null_values(self) -> None:
+        user = self.create_student()
+
+        with self.assertRaises(HTTPException) as caught:
+            main.update_profile(ProfileUpdate(cgpa=None), user, self.db)
+
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_reminder_requires_email_configuration(self) -> None:
+        user = self.create_student()
+        drive = Drive(
+            company="Example Co",
+            role="Engineer",
+            description="A sample role.",
+            min_cgpa=7.5,
+            eligible_batches=[2027],
+            deadline=date(2027, 3, 1),
+            package_lpa=8.0,
+            active=True,
+        )
+        self.db.add(drive)
+        self.db.commit()
+
+        with patch.object(main.settings, "smtp_host", ""), self.assertRaises(
+            HTTPException
+        ) as caught:
+            main.create_reminder(drive.id, user, self.db)
+
+        self.assertEqual(caught.exception.status_code, 503)
+
+    def test_reminder_is_scheduled_for_the_day_before(self) -> None:
+        user = self.create_student()
+        deadline = date.today() + timedelta(days=3)
+        drive = Drive(
+            company="Example Co",
+            role="Engineer",
+            description="A sample role.",
+            min_cgpa=7.5,
+            eligible_batches=[2027],
+            deadline=deadline,
+            package_lpa=8.0,
+            active=True,
+        )
+        self.db.add(drive)
+        self.db.commit()
+        queued: dict = {"immediate": []}
+        queue_connection = MemoryQueueConnection(queued)
+
+        class QueueStub:
+            def __init__(self, _name, connection) -> None:
+                queued["connection"] = connection
+
+            def enqueue(self, task, *args, **kwargs) -> None:
+                queued["immediate"].append(
+                    {"task": task, "args": args, "kwargs": kwargs}
+                )
+
+            def enqueue_at(self, scheduled_for, _task, *args, **kwargs) -> None:
+                queued.update(
+                    scheduled_for=scheduled_for,
+                    scheduled_args=args,
+                    scheduled_kwargs=kwargs,
+                )
+
+        with (
+            patch.object(main.settings, "smtp_host", "mail.example"),
+            patch.object(main, "Queue", QueueStub),
+            patch.object(main, "queue_redis_client", queue_connection),
+        ):
+            result = main.create_reminder(drive.id, user, self.db)
+
+        expected = datetime.combine(
+            deadline - timedelta(days=1), time(hour=9), tzinfo=timezone.utc
+        )
+        self.assertEqual(result.scheduled_for, expected)
+        self.assertEqual(result.confirmation_job_id, f"reminder-confirmation-{user.id}-{drive.id}")
+        self.assertTrue(result.confirmation_queued)
+        self.assertFalse(result.already_scheduled)
+        self.assertEqual(queued["immediate"][0]["task"], "app.reminders.send_confirmation")
+        self.assertEqual(
+            queued["immediate"][0]["kwargs"]["job_id"], result.confirmation_job_id
+        )
+        self.assertEqual(
+            queued["scheduled_kwargs"]["job_id"], f"reminder-{user.id}-{drive.id}"
+        )
+        self.assertEqual(queued["scheduled_args"][0], user.email)
+        self.assertTrue(queued["pipeline_executed"])
+        stored = self.db.query(main.Reminder).one()
+        self.assertEqual(stored.confirmation_job_id, result.confirmation_job_id)
+        self.assertIs(queued["connection"], queue_connection)
+
+    def test_existing_reminder_queues_confirmation_once(self) -> None:
+        user = self.create_student()
+        deadline = date.today() + timedelta(days=3)
+        drive = Drive(
+            company="Example Co",
+            role="Engineer",
+            description="A sample role.",
+            min_cgpa=7.5,
+            eligible_batches=[2027],
+            deadline=deadline,
+            package_lpa=8.0,
+            active=True,
+        )
+        reminder = main.Reminder(
+            user_id=user.id,
+            drive=drive,
+            job_id=f"reminder-{user.id}-old",
+            scheduled_for=datetime.combine(
+                deadline - timedelta(days=1), time(hour=9), tzinfo=timezone.utc
+            ),
+        )
+        self.db.add(reminder)
+        self.db.commit()
+        queued: dict = {"immediate": []}
+
+        class QueueStub:
+            def __init__(self, _name, connection) -> None:
+                pass
+
+            def enqueue(self, task, *args, **kwargs) -> None:
+                queued["immediate"].append((task, args, kwargs))
+
+        with (
+            patch.object(main.settings, "smtp_host", "mail.example"),
+            patch.object(main, "Queue", QueueStub),
+            patch.object(
+                main, "queue_redis_client", MemoryQueueConnection(queued)
+            ),
+        ):
+            result = main.create_reminder(drive.id, user, self.db)
+
+        self.assertTrue(result.already_scheduled)
+        self.assertTrue(result.confirmation_queued)
+        self.assertEqual(len(queued["immediate"]), 1)
+        self.assertEqual(
+            queued["immediate"][0][2]["job_id"],
+            f"reminder-confirmation-{user.id}-{drive.id}",
+        )
+        self.assertEqual(self.db.query(main.Reminder).one().job_id, reminder.job_id)
+
+    def test_confirmed_reminder_is_idempotent(self) -> None:
+        user = self.create_student()
+        deadline = date.today() + timedelta(days=3)
+        drive = Drive(
+            company="Example Co",
+            role="Engineer",
+            description="A sample role.",
+            min_cgpa=7.5,
+            eligible_batches=[2027],
+            deadline=deadline,
+            package_lpa=8.0,
+            active=True,
+        )
+        confirmation_job_id = f"reminder-confirmation-{user.id}-{drive.id}"
+        reminder = main.Reminder(
+            user_id=user.id,
+            drive=drive,
+            job_id=f"reminder-{user.id}-{drive.id}",
+            confirmation_job_id=confirmation_job_id,
+            scheduled_for=datetime.combine(
+                deadline - timedelta(days=1), time(hour=9), tzinfo=timezone.utc
+            ),
+        )
+        self.db.add(reminder)
+        self.db.commit()
+
+        class QueueStub:
+            def __init__(self, _name, connection) -> None:
+                self.enqueue_called = False
+
+            def enqueue(self, *_args, **_kwargs) -> None:
+                self.enqueue_called = True
+
+        with (
+            patch.object(main.settings, "smtp_host", "mail.example"),
+            patch.object(main, "Queue", QueueStub),
+        ):
+            result = main.create_reminder(drive.id, user, self.db)
+
+        self.assertTrue(result.already_scheduled)
+        self.assertFalse(result.confirmation_queued)
+        self.assertEqual(result.confirmation_job_id, confirmation_job_id)
+
+    def test_queue_redis_client_preserves_binary_responses(self) -> None:
+        decode_responses = main.queue_redis_client.connection_pool.connection_kwargs.get(
+            "decode_responses", False
+        )
+
+        self.assertFalse(decode_responses)
+
+    def test_drive_results_are_cached_by_exact_cgpa(self) -> None:
+        user = self.create_student()
+        self.db.add(
+            Drive(
+                company="Example Co",
+                role="Engineer",
+                description="A sample role.",
+                min_cgpa=7.5,
+                eligible_batches=[2027],
+                deadline=date(2027, 3, 1),
+                package_lpa=8.0,
+                active=True,
+            )
+        )
+        self.db.commit()
+        cache = MemoryCache()
+
+        with patch.object(main, "redis_client", cache):
+            first_result = main.list_drives(user, self.db)
+            second_result = main.list_drives(user, self.db)
+
+        self.assertTrue(first_result[0].eligible)
+        self.assertEqual(first_result, second_result)
+        self.assertEqual(len(cache.values), 1)
+
+    def test_local_preview_lists_drives_without_redis(self) -> None:
+        user = self.create_student()
+        self.db.add(
+            Drive(
+                company="Example Co",
+                role="Engineer",
+                description="A sample role.",
+                min_cgpa=7.5,
+                eligible_batches=[2027],
+                deadline=date(2027, 3, 1),
+                package_lpa=8.0,
+                active=True,
+            )
+        )
+        self.db.commit()
+
+        with patch.object(main.settings, "redis_enabled", False), patch.object(
+            main, "redis_client", None
+        ):
+            result = main.list_drives(user, self.db)
+
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0].eligible)
+
+    def test_local_preview_health_only_checks_database(self) -> None:
+        with patch.object(main.settings, "redis_enabled", False), patch.object(
+            main, "redis_client", None
+        ):
+            result = main.health(self.db)
+
+        self.assertEqual(result, {"status": "ok", "cache": "disabled"})
+
+
+if __name__ == "__main__":
+    unittest.main()
