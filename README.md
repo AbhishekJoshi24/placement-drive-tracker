@@ -94,7 +94,7 @@ Docker Compose reads settings from `.env`. Start with `.env.example`; keep real 
 
 | Variable | Purpose |
 | --- | --- |
-| `JWT_SECRET` | Secret used to sign access tokens; use a random value of at least 32 characters. |
+| `JWT_SECRET` | Secret used to sign access tokens; use a random value of at least 32 characters. Direct local runs generate a temporary process-local secret if unset. |
 | `POSTGRES_PASSWORD` | Local PostgreSQL password used by Compose. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS` | Email server and transport settings. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login; use a provider-specific app password where required. |
