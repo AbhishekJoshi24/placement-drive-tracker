@@ -1,6 +1,6 @@
 import secrets
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +16,15 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     mail_from: str = "Placement Drive Tracker <noreply@example.com>"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def use_psycopg3_for_postgres(cls, value: str) -> str:
+        if value.startswith("postgres://"):
+            return "postgresql+psycopg://" + value.removeprefix("postgres://")
+        if value.startswith("postgresql://"):
+            return "postgresql+psycopg://" + value.removeprefix("postgresql://")
+        return value
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

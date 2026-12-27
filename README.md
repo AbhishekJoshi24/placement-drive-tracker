@@ -49,6 +49,17 @@ Open [http://localhost:8000](http://localhost:8000), choose **Create account**, 
 
 To stop the services, run `docker compose down`. To stop and remove the local database volume as well, run `docker compose down -v` (this permanently deletes local database data).
 
+## Deploy a free demo on Render
+
+The included `render.yaml` Blueprint deploys the Dockerized app and a managed PostgreSQL database. To deploy:
+
+1. Sign in to [Render](https://dashboard.render.com/) and connect your GitHub account.
+2. Select **New > Blueprint**, choose `AbhishekJoshi24/placement-drive-tracker` and the `main` branch.
+3. Review the two free resources (web service and PostgreSQL database), then apply the Blueprint.
+4. Open the `onrender.com` URL shown for the web service after its first deploy completes.
+
+This is a demo configuration, not production hosting. The free web service sleeps after inactivity and can take about a minute to wake. Free PostgreSQL is limited to 1 GB and expires after 30 days. This demo disables Redis and email reminders: free Render services cannot send SMTP traffic on port 587, and reminder jobs need a continuously running worker. Use the Docker Compose setup or upgrade to paid persistent services to enable reminders.
+
 ## Run a local preview without Docker
 
 For UI and API development on a machine without Docker, use the bundled SQLite preview mode. It persists data in `placement.db`, bypasses Redis caching, and disables reminder scheduling; PostgreSQL, Redis caching, and email reminders are available through Docker Compose.
