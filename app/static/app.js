@@ -12,6 +12,12 @@ const chatMessagesElement = document.querySelector("#chat-messages");
 const chatForm = document.querySelector("#chat-form");
 const chatInput = document.querySelector("#chat-input");
 const chatSend = document.querySelector("#chat-send");
+const notificationToggle = document.querySelector("#notification-toggle");
+const notificationPanel = document.querySelector("#notifications-panel");
+const notificationList = document.querySelector("#notification-list");
+const notificationCount = document.querySelector("#notification-count");
+const adminPanel = document.querySelector("#admin-panel");
+const adminDashboardLink = document.querySelector("#admin-dashboard-link");
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const tokenKey = "trackr-access-token";
 const heroWord = document.querySelector("#hero-word");
@@ -26,6 +32,11 @@ let activeFilter = "all";
 let heroWordIndex = 0;
 let heroWordInterval;
 let heroWordTimeout;
+let analyticsChart;
+let notifications = [];
+let knownNotificationIds = new Set();
+let notificationsInterval;
+let adminDrives = [];
 const chatGreeting = "Hi! Ask me to list placement drives, add a company to your tracker, update an application, or answer a placement question.";
 let chatHistory = [{ role: "assistant", content: chatGreeting }];
 const applicationStages = [
@@ -379,6 +390,7 @@ function appendPendingChatAction(action) {
         }
       }
       renderApplications();
+      renderAnalytics(await api("/api/analytics"));
       chatHistory.push(
         { role: "user", content: "I confirmed the proposed tracker change." },
         { role: "assistant", content: result.message },
@@ -499,9 +511,15 @@ authForm.addEventListener("submit", async (event) => {
 
 async function showDashboard() {
   stopHeroWordRotation();
+  window.clearInterval(notificationsInterval);
   chatbotToggle.hidden = true;
   chatbotPanel.hidden = true;
+  notificationToggle.hidden = true;
+  notificationPanel.hidden = true;
+  adminDashboardLink.hidden = true;
+  adminPanel.hidden = true;
   chatbotToggle.setAttribute("aria-expanded", "false");
+  notificationToggle.setAttribute("aria-expanded", "false");
   document.body.classList.remove("auth-visible");
   document.body.classList.add("dashboard-visible");
   authView.hidden = true;
@@ -518,16 +536,39 @@ async function showDashboard() {
   }
   try {
     currentUser = await api("/api/me");
-    [drives, applications] = await Promise.all([
+    const [driveResults, applicationResults, analytics, notificationResults] = await Promise.all([
       api("/api/drives"),
       api("/api/applications"),
+      api("/api/analytics"),
+      api("/api/notifications"),
     ]);
+    drives = driveResults;
+    applications = applicationResults;
+    notifications = notificationResults;
+    knownNotificationIds = new Set(notifications.map((item) => item.id));
+    if (currentUser.role === "admin") {
+      const [adminAnalytics, driveResults] = await Promise.all([
+        api("/api/admin/analytics"),
+        api("/api/admin/drives"),
+      ]);
+      adminDrives = driveResults;
+      renderAdminAnalytics(adminAnalytics);
+      renderAdminDrives();
+      adminDashboardLink.hidden = false;
+      adminPanel.hidden = false;
+    }
     document.querySelector("#logout-button").hidden = false;
     chatbotToggle.hidden = false;
+    notificationToggle.hidden = false;
     dashboardLoading.hidden = true;
     dashboardContent.hidden = false;
     renderDashboard();
+    renderAnalytics(analytics);
+    renderNotifications();
     animateDashboardEntrance();
+    notificationsInterval = window.setInterval(() => {
+      loadNotifications(true).catch((error) => showToast(error.message));
+    }, 30000);
   } catch (error) {
     dashboardLoading.hidden = true;
     if (!sessionStorage.getItem(tokenKey)) {
@@ -541,6 +582,11 @@ async function showDashboard() {
 }
 
 function showAuth() {
+  window.clearInterval(notificationsInterval);
+  notificationToggle.hidden = true;
+  notificationPanel.hidden = true;
+  adminDashboardLink.hidden = true;
+  adminPanel.hidden = true;
   document.body.classList.remove("dashboard-visible");
   document.body.classList.add("auth-visible");
   startHeroWordRotation();
@@ -581,6 +627,198 @@ function renderDashboard() {
   renderApplications();
 }
 
+function renderAnalytics(analytics) {
+  document.querySelector("#analytics-total").textContent =
+    String(analytics.total_applications);
+  document.querySelector("#analytics-response").textContent =
+    `${analytics.response_rate.toFixed(1)}%`;
+  document.querySelector("#analytics-response-note").textContent =
+    `${analytics.responded_applications} of ${analytics.total_applications} advanced or received a decision`;
+  document.querySelector("#analytics-ctc").textContent =
+    analytics.average_ctc_lpa == null ? "—" : `${analytics.average_ctc_lpa.toFixed(1)} LPA`;
+  document.querySelector("#analytics-ctc-note").textContent =
+    analytics.applications_with_ctc
+      ? `Average from ${analytics.applications_with_ctc} applications with CTC entered`
+      : "Add expected CTC in LPA to your applications";
+
+  const canvas = document.querySelector("#application-funnel");
+  const status = document.querySelector("#analytics-chart-status");
+  status.textContent =
+    "Counts unique applications that have reached each stage; response rate includes recruiter decisions.";
+  if (!window.Chart) {
+    status.textContent += " Chart.js could not load; the summary metrics are still available.";
+    canvas.hidden = true;
+    return;
+  }
+  canvas.hidden = false;
+  analyticsChart?.destroy();
+  const ink = getComputedStyle(document.documentElement)
+    .getPropertyValue("--muted").trim();
+  const line = getComputedStyle(document.documentElement)
+    .getPropertyValue("--line").trim();
+  const green = getComputedStyle(document.documentElement)
+    .getPropertyValue("--green").trim();
+  analyticsChart = new window.Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: analytics.funnel.map((item) => item.stage),
+      datasets: [{
+        data: analytics.funnel.map((item) => item.reached),
+        backgroundColor: green,
+        borderRadius: 5,
+        maxBarThickness: 24,
+      }],
+    },
+    options: {
+      indexAxis: "y",
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            afterLabel: (context) =>
+              `${analytics.funnel[context.dataIndex].conversion_rate}% of applications`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          max: Math.max(1, analytics.total_applications),
+          ticks: { precision: 0, color: ink },
+          grid: { color: line },
+        },
+        y: { ticks: { color: ink }, grid: { display: false } },
+      },
+    },
+  });
+}
+
+async function refreshAnalytics() {
+  renderAnalytics(await api("/api/analytics"));
+}
+
+function renderAdminAnalytics(analytics) {
+  document.querySelector("#admin-students").textContent =
+    String(analytics.student_count);
+  document.querySelector("#admin-active-drives").textContent =
+    String(analytics.active_drives);
+  document.querySelector("#admin-applications").textContent =
+    String(analytics.total_applications);
+}
+
+function renderAdminDrives() {
+  const list = document.querySelector("#admin-drive-list");
+  list.replaceChildren();
+  if (!adminDrives.length) {
+    const empty = document.createElement("p");
+    empty.className = "admin-empty";
+    empty.textContent = "No drives posted yet.";
+    list.append(empty);
+    return;
+  }
+  adminDrives.forEach((drive) => {
+    const item = document.createElement("article");
+    item.className = "admin-drive-item";
+    const details = document.createElement("div");
+    const company = document.createElement("strong");
+    company.textContent = `${drive.company} · ${drive.role}`;
+    const metadata = document.createElement("span");
+    metadata.textContent =
+      `${drive.active ? "Active" : "Closed"} · deadline ${new Date(`${drive.deadline}T00:00:00`).toLocaleDateString()}`;
+    details.append(company, metadata);
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.textContent = drive.active ? "Close drive" : "Reopen";
+    toggle.addEventListener("click", async () => {
+      toggle.disabled = true;
+      try {
+        const updated = await api(`/api/admin/drives/${drive.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ active: !drive.active }),
+        });
+        adminDrives = adminDrives.map((item) =>
+          item.id === updated.id ? updated : item
+        );
+        renderAdminDrives();
+      } catch (error) {
+        showToast(error.message);
+        toggle.disabled = false;
+        return;
+      }
+      try {
+        drives = await api("/api/drives");
+        renderDrives();
+        renderAdminAnalytics(await api("/api/admin/analytics"));
+      } catch (error) {
+        showToast(`Drive updated, but the dashboard could not refresh: ${error.message}`);
+      }
+    });
+    item.append(details, toggle);
+    list.append(item);
+  });
+}
+
+function renderNotifications() {
+  notificationList.replaceChildren();
+  const unreadCount = notifications.filter((item) => item.read_at === null).length;
+  notificationCount.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+  notificationCount.hidden = unreadCount === 0;
+  if (!notifications.length) {
+    const empty = document.createElement("p");
+    empty.className = "notification-empty";
+    empty.textContent = "New campus drives will appear here.";
+    notificationList.append(empty);
+    return;
+  }
+  notifications.forEach((notification) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = `notification-item${notification.read_at === null ? " unread" : ""}`;
+    const title = document.createElement("strong");
+    title.textContent = `${notification.company} · ${notification.role}`;
+    const details = document.createElement("span");
+    details.textContent =
+      `New drive · deadline ${new Date(`${notification.deadline}T00:00:00`).toLocaleDateString()}`;
+    item.append(title, details);
+    item.addEventListener("click", async () => {
+      if (notification.read_at === null) {
+        item.disabled = true;
+        try {
+          const updated = await api(`/api/notifications/${notification.id}/read`, {
+            method: "PATCH",
+          });
+          notifications = notifications.map((current) =>
+            current.id === updated.id ? updated : current
+          );
+          renderNotifications();
+        } catch (error) {
+          showToast(error.message);
+          item.disabled = false;
+        }
+      }
+      notificationPanel.hidden = true;
+      notificationToggle.setAttribute("aria-expanded", "false");
+      document.querySelector("#drives-section")?.scrollIntoView({ behavior: "smooth" });
+    });
+    notificationList.append(item);
+  });
+}
+
+async function loadNotifications(announceNew) {
+  const latest = await api("/api/notifications");
+  if (announceNew) {
+    const fresh = latest.filter((item) => !knownNotificationIds.has(item.id));
+    if (fresh.length) {
+      const first = fresh[0];
+      showToast(`New drive: ${first.company} · ${first.role}`);
+    }
+  }
+  notifications = latest;
+  knownNotificationIds = new Set(latest.map((item) => item.id));
+  renderNotifications();
+}
+
 function renderApplications() {
   const list = document.querySelector("#application-list");
   list.replaceChildren();
@@ -605,7 +843,12 @@ function createApplicationCard(application) {
   const company = document.createElement("strong");
   company.textContent = application.company;
   const role = document.createElement("span");
-  role.textContent = application.role || "Role not specified";
+  role.textContent = [
+    application.role || "Role not specified",
+    application.expected_ctc_lpa == null
+      ? ""
+      : `${application.expected_ctc_lpa.toFixed(1)} LPA`,
+  ].filter(Boolean).join(" · ");
   summary.append(company, role);
   const stage = document.createElement("span");
   stage.className = "application-stage";
@@ -678,29 +921,36 @@ async function saveApplicationProgress(event, applicationId, button) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   button.disabled = true;
+  let updated;
   try {
-    const updated = await api(`/api/applications/${applicationId}`, {
+    updated = await api(`/api/applications/${applicationId}`, {
       method: "PATCH",
       body: JSON.stringify({
         current_stage: form.get("current_stage"),
         note: form.get("note"),
       }),
     });
-    applications = applications.map((application) =>
-      application.id === applicationId ? updated : application
-    );
-    renderApplications();
-    const updatedCard = [...document.querySelectorAll(".application-card")]
-      .find((card) => card.dataset.applicationId === String(updated.id));
-    if (updatedCard) {
-      const updatedToggle = updatedCard.querySelector(".application-toggle");
-      updatedToggle.setAttribute("aria-expanded", "true");
-      updatedCard.querySelector(".application-panel").hidden = false;
-    }
-    showToast("Application progress saved.");
   } catch (error) {
     showToast(error.message);
     button.disabled = false;
+    return;
+  }
+  applications = applications.map((application) =>
+    application.id === applicationId ? updated : application
+  );
+  renderApplications();
+  const updatedCard = [...document.querySelectorAll(".application-card")]
+    .find((card) => card.dataset.applicationId === String(updated.id));
+  if (updatedCard) {
+    const updatedToggle = updatedCard.querySelector(".application-toggle");
+    updatedToggle.setAttribute("aria-expanded", "true");
+    updatedCard.querySelector(".application-panel").hidden = false;
+  }
+  showToast("Application progress saved.");
+  try {
+    await refreshAnalytics();
+  } catch (error) {
+    showToast(`Progress saved, but analytics could not refresh: ${error.message}`);
   }
 }
 
@@ -767,6 +1017,69 @@ document.querySelectorAll(".filter-button").forEach((button) => {
   });
 });
 
+notificationToggle.addEventListener("click", () => {
+  notificationPanel.hidden = !notificationPanel.hidden;
+  notificationToggle.setAttribute("aria-expanded", String(!notificationPanel.hidden));
+});
+
+adminDashboardLink.addEventListener("click", () => {
+  adminPanel.scrollIntoView({ behavior: "smooth" });
+});
+
+document.querySelector("#admin-drive-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const driveForm = event.currentTarget;
+  const form = new FormData(driveForm);
+  const submit = document.querySelector("#admin-drive-submit");
+  const statusMessage = document.querySelector("#admin-drive-status");
+  const errorMessage = document.querySelector("#admin-drive-error");
+  const batchText = String(form.get("eligible_batches")).trim();
+  const eligibleBatches = batchText
+    ? batchText.split(",").map((batch) => Number(batch.trim()))
+    : [];
+  errorMessage.textContent = "";
+  statusMessage.textContent = "Publishing drive and creating student alerts…";
+  submit.disabled = true;
+  let drive;
+  try {
+    drive = await api("/api/admin/drives", {
+      method: "POST",
+      body: JSON.stringify({
+        company: form.get("company"),
+        role: form.get("role"),
+        description: form.get("description"),
+        min_cgpa: Number(form.get("min_cgpa")),
+        eligible_batches: eligibleBatches,
+        deadline: form.get("deadline"),
+        package_lpa: form.get("package_lpa")
+          ? Number(form.get("package_lpa"))
+          : null,
+      }),
+    });
+  } catch (error) {
+    statusMessage.textContent = "";
+    errorMessage.textContent = error.message;
+    submit.disabled = false;
+    return;
+  }
+
+  adminDrives.unshift(drive);
+  renderAdminDrives();
+  driveForm.reset();
+  statusMessage.textContent = `${drive.company} posted; students will see an in-app alert.`;
+  try {
+    drives = await api("/api/drives");
+    renderDrives();
+    renderAdminDrives();
+    renderAdminAnalytics(await api("/api/admin/analytics"));
+    await loadNotifications(false);
+  } catch (error) {
+    showToast(`Drive posted, but the dashboard could not refresh: ${error.message}`);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
 document.querySelector("#logout-button").addEventListener("click", () => {
   sessionStorage.removeItem(tokenKey);
   showAuth();
@@ -787,22 +1100,32 @@ document.querySelector("#application-form").addEventListener("submit", async (ev
   const form = new FormData(event.currentTarget);
   const button = document.querySelector("#application-submit");
   button.disabled = true;
+  let application;
   try {
-    const application = await api("/api/applications", {
+    application = await api("/api/applications", {
       method: "POST",
       body: JSON.stringify({
         company: form.get("company"),
         role: form.get("role"),
+        expected_ctc_lpa: form.get("expected_ctc_lpa")
+          ? Number(form.get("expected_ctc_lpa"))
+          : null,
       }),
     });
-    applications.unshift(application);
-    renderApplications();
-    applicationDialog.close();
-    showToast(`${application.company} added to your tracker.`);
   } catch (error) {
     document.querySelector("#application-error").textContent = error.message;
-  } finally {
     button.disabled = false;
+    return;
+  }
+  applications.unshift(application);
+  renderApplications();
+  applicationDialog.close();
+  showToast(`${application.company} added to your tracker.`);
+  button.disabled = false;
+  try {
+    await refreshAnalytics();
+  } catch (error) {
+    showToast(`Application saved, but analytics could not refresh: ${error.message}`);
   }
 });
 

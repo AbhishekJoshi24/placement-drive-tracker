@@ -3,6 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -12,6 +13,8 @@ from app.database import Base
 from app.models import CompanyApplication, Drive, LoginEvent, User
 from app.schemas import (
     AddApplicationAction,
+    AdminDriveCreate,
+    AdminDriveUpdate,
     ChatActionRequest,
     ChatMessage,
     ChatRequest,
@@ -405,6 +408,184 @@ class ApiTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.status_code, 404)
         self.assertEqual(main.list_applications(owner, self.db), [application])
+
+    def test_student_analytics_uses_stage_history_and_optional_ctc(self) -> None:
+        user = self.create_student()
+        advanced = main.create_application(
+            CompanyApplicationCreate(
+                company="Advanced Co",
+                role="Engineer",
+                expected_ctc_lpa=12.0,
+            ),
+            user,
+            self.db,
+        )
+        rejected = main.create_application(
+            CompanyApplicationCreate(company="Rejected Co"), user, self.db
+        )
+        main.update_application(
+            advanced.id,
+            CompanyApplicationUpdate(current_stage="Online assessment"),
+            user,
+            self.db,
+        )
+        main.update_application(
+            rejected.id,
+            CompanyApplicationUpdate(current_stage="Rejected"),
+            user,
+            self.db,
+        )
+
+        result = main.get_analytics(user, self.db)
+
+        self.assertEqual(result.total_applications, 2)
+        self.assertEqual(result.responded_applications, 2)
+        self.assertEqual(result.response_rate, 100)
+        self.assertEqual(result.average_ctc_lpa, 12)
+        self.assertEqual(result.applications_with_ctc, 1)
+        self.assertEqual(
+            [(stage.stage, stage.reached) for stage in result.funnel],
+            [
+                ("Resume submitted", 2),
+                ("Resume shortlisted", 1),
+                ("Online assessment", 1),
+                ("Technical round", 0),
+                ("HR round", 0),
+                ("Offer", 0),
+            ],
+        )
+
+    def test_admin_can_post_drive_and_students_get_persistent_alerts(self) -> None:
+        admin_request = RegisterRequest(
+            email="admin@example.com",
+            full_name="TPO Admin",
+            batch=2027,
+            cgpa=8.0,
+            password="strong-password",
+        )
+        main.register(admin_request, self.db)
+        admin = self.db.query(User).filter_by(email="admin@example.com").one()
+        student = self.create_student()
+        drive_request = AdminDriveCreate(
+            company="New Company",
+            role="Analyst",
+            description="A new campus role.",
+            min_cgpa=7.0,
+            eligible_batches=[2027, 2028],
+            deadline=date(2027, 6, 1),
+            package_lpa=9.5,
+        )
+
+        with patch.object(main.settings, "admin_emails", " ADMIN@example.com "):
+            drive = main.create_admin_drive(drive_request, admin, self.db)
+            notifications = main.get_notifications(student, self.db)
+
+        self.assertTrue(drive.active)
+        self.assertEqual(drive.created_by_user_id, admin.id)
+        self.assertEqual(len(notifications), 1)
+        self.assertEqual(notifications[0].company, "New Company")
+        self.assertIsNone(notifications[0].read_at)
+
+    def test_student_is_rejected_by_admin_access_dependency(self) -> None:
+        student = self.create_student()
+
+        with patch.object(main.settings, "admin_emails", "admin@example.com"):
+            with self.assertRaises(HTTPException) as caught:
+                main.require_admin(student)
+
+        self.assertEqual(caught.exception.status_code, 403)
+
+    def test_allowlisted_admin_email_cannot_be_claimed_by_new_signup(self) -> None:
+        request = RegisterRequest(
+            email="admin@example.com",
+            full_name="Placement Admin",
+            batch=2027,
+            cgpa=8.0,
+            password="strong-password",
+        )
+
+        with patch.object(main.settings, "admin_emails", "admin@example.com"):
+            with self.assertRaises(HTTPException) as caught:
+                main.register(request, self.db)
+
+        self.assertEqual(caught.exception.status_code, 403)
+        self.assertIsNone(self.db.query(User).filter_by(email=request.email).first())
+
+    def test_admin_drive_update_rejects_null_non_nullable_fields(self) -> None:
+        with self.assertRaises(ValidationError):
+            main.AdminDriveUpdate(company=None)
+
+        self.assertIsNone(main.AdminDriveUpdate(package_lpa=None).package_lpa)
+
+    def test_admin_drive_edit_invalidates_cached_student_catalog(self) -> None:
+        student = self.create_student()
+        admin = User(
+            email="admin@example.com",
+            full_name="Placement Admin",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(admin)
+        self.db.commit()
+        cache = MemoryCache()
+        request = AdminDriveCreate(
+            company="New Company",
+            role="Analyst",
+            description="A new campus role.",
+            min_cgpa=7.0,
+            deadline=date(2027, 6, 1),
+        )
+
+        with (
+            patch.object(main.settings, "admin_emails", "admin@example.com"),
+            patch.object(main.settings, "redis_enabled", True),
+            patch.object(main, "redis_client", cache),
+        ):
+            drive = main.create_admin_drive(request, admin, self.db)
+            main.list_drives(student, self.db)
+            main.update_admin_drive(
+                drive.id, AdminDriveUpdate(active=False), admin, self.db
+            )
+            main.list_drives(student, self.db)
+
+        self.assertEqual(len(cache.values), 2)
+
+    def test_notifications_cannot_be_read_by_another_user(self) -> None:
+        admin_request = RegisterRequest(
+            email="admin@example.com",
+            full_name="TPO Admin",
+            batch=2027,
+            cgpa=8.0,
+            password="strong-password",
+        )
+        main.register(admin_request, self.db)
+        admin = self.db.query(User).filter_by(email="admin@example.com").one()
+        owner = self.create_student()
+        other_user = User(
+            email="other@example.com",
+            full_name="Other Student",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(other_user)
+        self.db.commit()
+        request = AdminDriveCreate(
+            company="New Company",
+            role="Analyst",
+            description="A new campus role.",
+            min_cgpa=7.0,
+            deadline=date(2027, 6, 1),
+        )
+
+        with patch.object(main.settings, "admin_emails", "admin@example.com"):
+            main.create_admin_drive(request, admin, self.db)
+            notification = main.get_notifications(owner, self.db)[0]
+            with self.assertRaises(HTTPException) as caught:
+                main.mark_notification_read(notification.id, other_user, self.db)
+
+        self.assertEqual(caught.exception.status_code, 404)
 
     def test_reminder_requires_email_configuration(self) -> None:
         user = self.create_student()

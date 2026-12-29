@@ -6,6 +6,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    HttpUrl,
     field_validator,
     model_validator,
 )
@@ -81,6 +82,7 @@ class UserResponse(BaseModel):
     batch: int
     cgpa: float
     created_at: datetime
+    role: Literal["student", "admin"]
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -98,6 +100,127 @@ class DriveResponse(BaseModel):
     eligibility_note: str | None
 
 
+class AdminDriveCreate(BaseModel):
+    company: str = Field(min_length=1, max_length=120)
+    role: str = Field(min_length=1, max_length=160)
+    description: str = Field(min_length=1, max_length=1000)
+    min_cgpa: float = Field(ge=0, le=10)
+    eligible_batches: list[int] = Field(default_factory=list, max_length=20)
+    deadline: date
+    package_lpa: float | None = Field(default=None, gt=0, le=500)
+
+    @field_validator("company", "role", "description")
+    @classmethod
+    def normalize_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field must not be blank.")
+        return normalized
+
+    @field_validator("eligible_batches")
+    @classmethod
+    def validate_batches(cls, value: list[int]) -> list[int]:
+        if any(batch < 2000 or batch > 2100 for batch in value):
+            raise ValueError("Eligible batches must be between 2000 and 2100.")
+        return sorted(set(value))
+
+
+class AdminDriveUpdate(BaseModel):
+    company: str | None = Field(default=None, min_length=1, max_length=120)
+    role: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, min_length=1, max_length=1000)
+    min_cgpa: float | None = Field(default=None, ge=0, le=10)
+    eligible_batches: list[int] | None = Field(default=None, max_length=20)
+    deadline: date | None = None
+    package_lpa: float | None = Field(default=None, gt=0, le=500)
+    active: bool | None = None
+
+    @field_validator("company", "role", "description")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field must not be blank.")
+        return normalized
+
+    @field_validator("eligible_batches")
+    @classmethod
+    def validate_optional_batches(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if any(batch < 2000 or batch > 2100 for batch in value):
+            raise ValueError("Eligible batches must be between 2000 and 2100.")
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def require_an_update(self) -> "AdminDriveUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one drive field must be provided.")
+        non_nullable_fields = {
+            "company",
+            "role",
+            "description",
+            "min_cgpa",
+            "eligible_batches",
+            "deadline",
+            "active",
+        }
+        if any(
+            getattr(self, field) is None
+            for field in self.model_fields_set & non_nullable_fields
+        ):
+            raise ValueError("Drive fields cannot be set to null.")
+        return self
+
+
+class AdminDriveResponse(BaseModel):
+    id: int
+    company: str
+    role: str
+    description: str
+    min_cgpa: float
+    eligible_batches: list[int]
+    deadline: date
+    package_lpa: float | None
+    active: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class FunnelStageResponse(BaseModel):
+    stage: str
+    reached: int
+    conversion_rate: float
+
+
+class AnalyticsResponse(BaseModel):
+    total_applications: int
+    responded_applications: int
+    response_rate: float
+    average_ctc_lpa: float | None
+    applications_with_ctc: int
+    funnel: list[FunnelStageResponse]
+
+
+class AdminAnalyticsResponse(BaseModel):
+    student_count: int
+    active_drives: int
+    total_applications: int
+
+
+class DriveNotificationResponse(BaseModel):
+    id: int
+    drive_id: int
+    company: str
+    role: str
+    deadline: date
+    created_at: datetime
+    read_at: datetime | None
+
+
 class ReminderResponse(BaseModel):
     job_id: str
     confirmation_job_id: str
@@ -109,6 +232,8 @@ class ReminderResponse(BaseModel):
 class CompanyApplicationCreate(BaseModel):
     company: str = Field(min_length=1, max_length=120)
     role: str | None = Field(default=None, max_length=160)
+    expected_ctc_lpa: float | None = Field(default=None, gt=0, le=500)
+    source_url: HttpUrl | None = None
 
     @field_validator("company")
     @classmethod
@@ -146,6 +271,8 @@ class CompanyApplicationResponse(BaseModel):
     role: str | None
     current_stage: ApplicationStage
     note: str | None
+    expected_ctc_lpa: float | None
+    source_url: str | None
     created_at: datetime
     updated_at: datetime
 

@@ -5,13 +5,14 @@ import jwt
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from jwt import InvalidTokenError
 from redis import Redis
 from redis.exceptions import RedisError
 from rq import Queue, Retry
 from rq.exceptions import DuplicateJobError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,8 +25,21 @@ from app.chatbot import (
 from app.config import settings
 from app.database import get_db
 from app.eligibility import evaluate_eligibility
-from app.models import CompanyApplication, Drive, LoginEvent, Reminder, User
+from app.models import (
+    ApplicationStageEvent,
+    CompanyApplication,
+    Drive,
+    DriveNotification,
+    LoginEvent,
+    Reminder,
+    User,
+)
 from app.schemas import (
+    AdminAnalyticsResponse,
+    AdminDriveCreate,
+    AdminDriveResponse,
+    AdminDriveUpdate,
+    AnalyticsResponse,
     CompanyApplicationCreate,
     CompanyApplicationResponse,
     CompanyApplicationUpdate,
@@ -36,6 +50,8 @@ from app.schemas import (
     ChatResponse,
     DeleteApplicationAction,
     DriveResponse,
+    DriveNotificationResponse,
+    FunnelStageResponse,
     ListDrivesAction,
     LoginRequest,
     LoginHistoryResponse,
@@ -49,10 +65,54 @@ from app.schemas import (
 from app.security import ALGORITHM, create_access_token, hash_password, verify_password
 
 app = FastAPI(title="Placement Drive Tracker", version="1.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        origin.strip()
+        for origin in settings.cors_origins.split(",")
+        if origin.strip()
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 bearer_scheme = HTTPBearer(auto_error=False)
 redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
 queue_redis_client = Redis.from_url(settings.redis_url)
+FUNNEL_STAGES = (
+    "Resume submitted",
+    "Resume shortlisted",
+    "Online assessment",
+    "Technical round",
+    "HR round",
+    "Offer",
+)
+
+
+def is_admin_email(email: str) -> bool:
+    allowed_emails = {
+        email.strip().lower()
+        for email in settings.admin_emails.split(",")
+        if email.strip()
+    }
+    return email.strip().lower() in allowed_emails
+
+
+def is_admin(user: User) -> bool:
+    return is_admin_email(user.email)
+
+
+def serialize_user(user: User) -> UserResponse:
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        batch=user.batch,
+        cgpa=user.cgpa,
+        created_at=user.created_at,
+        role="admin" if is_admin(user) else "student",
+    )
 
 
 @app.get("/", include_in_schema=False)
@@ -86,8 +146,23 @@ def get_current_user(
     return user
 
 
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    if not is_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Placement administrator access is required.",
+        )
+    return user
+
+
 @app.post("/api/auth/register", response_model=TokenResponse, status_code=201)
 def register(request: RegisterRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    existing_user = db.scalar(select(User.id).where(User.email == request.email))
+    if existing_user is None and is_admin_email(request.email):
+        raise HTTPException(
+            status_code=403,
+            detail="Create this account before configuring it as a placement administrator.",
+        )
     user = User(
         email=request.email,
         full_name=request.full_name,
@@ -128,14 +203,14 @@ def get_login_history(
 
 
 @app.get("/api/me", response_model=UserResponse)
-def get_profile(user: User = Depends(get_current_user)) -> User:
-    return user
+def get_profile(user: User = Depends(get_current_user)) -> UserResponse:
+    return serialize_user(user)
 
 
 @app.patch("/api/me", response_model=UserResponse)
 def update_profile(
     request: ProfileUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)
-) -> User:
+) -> UserResponse:
     updates = request.model_dump(exclude_unset=True)
     if any(value is None for value in updates.values()):
         raise HTTPException(status_code=422, detail="Profile fields must not be null.")
@@ -145,7 +220,7 @@ def update_profile(
         setattr(user, field, value)
     db.commit()
     db.refresh(user)
-    return user
+    return serialize_user(user)
 
 
 @app.get("/api/applications", response_model=list[CompanyApplicationResponse])
@@ -174,8 +249,16 @@ def create_application(
         company=request.company,
         role=request.role,
         current_stage="Resume submitted",
+        expected_ctc_lpa=request.expected_ctc_lpa,
+        source_url=str(request.source_url) if request.source_url else None,
     )
     db.add(application)
+    db.flush()
+    db.add(
+        ApplicationStageEvent(
+            application_id=application.id, stage="Resume submitted"
+        )
+    )
     db.commit()
     db.refresh(application)
     return application
@@ -203,8 +286,18 @@ def update_application(
     updates = request.model_dump(exclude_unset=True)
     if "current_stage" in updates and updates["current_stage"] is None:
         raise HTTPException(status_code=422, detail="Current stage must not be null.")
+    stage_changed = (
+        "current_stage" in updates
+        and updates["current_stage"] != application.current_stage
+    )
     for field, value in updates.items():
         setattr(application, field, value)
+    if stage_changed:
+        db.add(
+            ApplicationStageEvent(
+                application_id=application.id, stage=updates["current_stage"]
+            )
+        )
     db.commit()
     db.refresh(application)
     return application
@@ -363,12 +456,215 @@ def confirm_chat_action(
     return ChatActionResponse(message=f"{company} was removed from your tracker.")
 
 
+@app.get("/api/analytics", response_model=AnalyticsResponse)
+def get_analytics(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> AnalyticsResponse:
+    applications = db.scalars(
+        select(CompanyApplication).where(CompanyApplication.user_id == user.id)
+    ).all()
+    application_ids = {application.id for application in applications}
+    stage_ranks = {stage: index for index, stage in enumerate(FUNNEL_STAGES)}
+    furthest_reached = {application_id: -1 for application_id in application_ids}
+    responded_ids: set[int] = set()
+    if application_ids:
+        events = db.execute(
+            select(ApplicationStageEvent.application_id, ApplicationStageEvent.stage)
+            .join(
+                CompanyApplication,
+                CompanyApplication.id == ApplicationStageEvent.application_id,
+            )
+            .where(CompanyApplication.user_id == user.id)
+        )
+        for application_id, stage in events:
+            if stage != FUNNEL_STAGES[0]:
+                responded_ids.add(application_id)
+            if stage in stage_ranks:
+                furthest_reached[application_id] = max(
+                    furthest_reached[application_id], stage_ranks[stage]
+                )
+
+    total = len(applications)
+    ctc_values = [
+        application.expected_ctc_lpa
+        for application in applications
+        if application.expected_ctc_lpa is not None
+    ]
+    funnel = [
+        FunnelStageResponse(
+            stage=stage,
+            reached=sum(rank >= index for rank in furthest_reached.values()),
+            conversion_rate=round(
+                sum(rank >= index for rank in furthest_reached.values())
+                / total
+                * 100,
+                1,
+            )
+            if total
+            else 0,
+        )
+        for index, stage in enumerate(FUNNEL_STAGES)
+    ]
+    return AnalyticsResponse(
+        total_applications=total,
+        responded_applications=len(responded_ids),
+        response_rate=round(len(responded_ids) / total * 100, 1) if total else 0,
+        average_ctc_lpa=round(sum(ctc_values) / len(ctc_values), 1)
+        if ctc_values
+        else None,
+        applications_with_ctc=len(ctc_values),
+        funnel=funnel,
+    )
+
+
+@app.get(
+    "/api/notifications", response_model=list[DriveNotificationResponse]
+)
+def get_notifications(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[DriveNotificationResponse]:
+    records = db.execute(
+        select(DriveNotification, Drive)
+        .join(Drive, Drive.id == DriveNotification.drive_id)
+        .where(DriveNotification.user_id == user.id)
+        .order_by(DriveNotification.created_at.desc(), DriveNotification.id.desc())
+        .limit(30)
+    ).all()
+    return [
+        DriveNotificationResponse(
+            id=notification.id,
+            drive_id=drive.id,
+            company=drive.company,
+            role=drive.role,
+            deadline=drive.deadline,
+            created_at=notification.created_at,
+            read_at=notification.read_at,
+        )
+        for notification, drive in records
+    ]
+
+
+@app.patch(
+    "/api/notifications/{notification_id}/read",
+    response_model=DriveNotificationResponse,
+)
+def mark_notification_read(
+    notification_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DriveNotificationResponse:
+    notification = db.scalar(
+        select(DriveNotification).where(
+            DriveNotification.id == notification_id,
+            DriveNotification.user_id == user.id,
+        )
+    )
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    if notification.read_at is None:
+        notification.read_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(notification)
+    drive = db.get(Drive, notification.drive_id)
+    if drive is None:
+        raise HTTPException(status_code=404, detail="Drive not found.")
+    return DriveNotificationResponse(
+        id=notification.id,
+        drive_id=drive.id,
+        company=drive.company,
+        role=drive.role,
+        deadline=drive.deadline,
+        created_at=notification.created_at,
+        read_at=notification.read_at,
+    )
+
+
+@app.get("/api/admin/analytics", response_model=AdminAnalyticsResponse)
+def get_admin_analytics(
+    _admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> AdminAnalyticsResponse:
+    students = db.scalars(select(User)).all()
+    return AdminAnalyticsResponse(
+        student_count=sum(not is_admin(student) for student in students),
+        active_drives=db.scalar(
+            select(func.count(Drive.id)).where(Drive.active.is_(True))
+        )
+        or 0,
+        total_applications=db.scalar(
+            select(func.count(CompanyApplication.id))
+        )
+        or 0,
+    )
+
+
+@app.get("/api/admin/drives", response_model=list[AdminDriveResponse])
+def list_admin_drives(
+    _admin: User = Depends(require_admin), db: Session = Depends(get_db)
+) -> list[Drive]:
+    return db.scalars(
+        select(Drive).order_by(Drive.created_at.desc(), Drive.id.desc())
+    ).all()
+
+
+@app.post(
+    "/api/admin/drives",
+    response_model=AdminDriveResponse,
+    status_code=201,
+)
+def create_admin_drive(
+    request: AdminDriveCreate,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Drive:
+    now = datetime.now(timezone.utc)
+    drive = Drive(
+        **request.model_dump(),
+        active=True,
+        created_by_user_id=admin.id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(drive)
+    db.flush()
+    user_ids = db.scalars(select(User.id)).all()
+    db.add_all(
+        DriveNotification(user_id=user_id, drive_id=drive.id)
+        for user_id in user_ids
+    )
+    db.commit()
+    db.refresh(drive)
+    return drive
+
+
+@app.patch(
+    "/api/admin/drives/{drive_id}",
+    response_model=AdminDriveResponse,
+)
+def update_admin_drive(
+    drive_id: int,
+    request: AdminDriveUpdate,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Drive:
+    drive = db.get(Drive, drive_id)
+    if drive is None:
+        raise HTTPException(status_code=404, detail="Drive not found.")
+    updates = request.model_dump(exclude_unset=True)
+    for field, value in updates.items():
+        setattr(drive, field, value)
+    drive.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(drive)
+    return drive
+
+
 @app.get("/api/drives", response_model=list[DriveResponse])
 def list_drives(
     user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> list[DriveResponse]:
-    cache_key = f"drives:v1:{user.batch}:{user.cgpa.hex()}"
     if settings.redis_enabled:
+        catalog_version = db.scalar(select(func.max(Drive.updated_at)))
+        cache_key = f"drives:v2:{catalog_version}:{user.batch}:{user.cgpa.hex()}"
         try:
             cached = redis_client.get(cache_key)
         except RedisError:
