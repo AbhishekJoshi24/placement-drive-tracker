@@ -1,33 +1,27 @@
-const API_ORIGIN = "https://placement-drive-tracker.onrender.com";
-const tokenStorageKey = "trackrExtensionToken";
 const loginForm = document.querySelector("#login-form");
 const jobView = document.querySelector("#job-view");
 const jobForm = document.querySelector("#job-form");
 const statusMessage = document.querySelector("#status");
 const readPageButton = document.querySelector("#read-page");
 const signedInAs = document.querySelector("#signed-in-as");
-let accessToken;
 
 function showStatus(message, isError = false) {
   statusMessage.textContent = message;
   statusMessage.classList.toggle("error", isError);
 }
 
-async function request(path, { method = "GET", token, body } = {}) {
-  const headers = { "Content-Type": "application/json" };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${API_ORIGIN}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+async function request(operation, body) {
+  const response = await chrome.runtime.sendMessage({
+    type: "TRACKR_REQUEST",
+    operation,
+    body,
   });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.detail || `Request failed (${response.status}).`);
-    error.status = response.status;
+  if (!response?.ok) {
+    const error = new Error(response?.error || "Trackr request failed.");
+    error.status = response?.status;
     throw error;
   }
-  return result;
+  return response.result;
 }
 
 function showLogin() {
@@ -42,25 +36,21 @@ function showJobForm(email) {
 }
 
 async function signOut() {
-  accessToken = undefined;
-  await chrome.storage.local.remove(tokenStorageKey);
+  await request("logout");
   showLogin();
 }
 
 async function start() {
-  const saved = await chrome.storage.local.get(tokenStorageKey);
-  if (!saved[tokenStorageKey]) {
-    showLogin();
-    return;
-  }
   try {
-    const profile = await request("/api/me", { token: saved[tokenStorageKey] });
-    accessToken = saved[tokenStorageKey];
+    const profile = await request("profile");
     showJobForm(profile.email);
   } catch (error) {
-    await chrome.storage.local.remove(tokenStorageKey);
     showLogin();
-    showStatus(`Please log in again. ${error.message}`, true);
+    if (error.status === 401) {
+      showStatus("Please log in again to enable automatic tracking.", true);
+    } else {
+      showStatus(error.message, true);
+    }
   }
 }
 
@@ -71,20 +61,14 @@ loginForm.addEventListener("submit", async (event) => {
   showStatus("");
   try {
     const formData = new FormData(loginForm);
-    const result = await request("/api/auth/login", {
-      method: "POST",
-      body: {
-        email: formData.get("email"),
-        password: formData.get("password"),
-      },
+    await request("login", {
+      email: formData.get("email"),
+      password: formData.get("password"),
     });
-    accessToken = result.access_token;
-    await chrome.storage.local.set({
-      [tokenStorageKey]: accessToken,
-    });
+    const profile = await request("profile");
     loginForm.reset();
-    showJobForm(formData.get("email"));
-    showStatus("Logged in.");
+    showJobForm(profile.email);
+    showStatus("Signed in. LinkedIn Easy Apply confirmations will sync automatically.");
   } catch (error) {
     showStatus(error.message, true);
   } finally {
@@ -167,14 +151,10 @@ document.querySelector("#quick-save").addEventListener("click", async (event) =>
     if (!job.company || !job.role) {
       throw new Error("Could not detect the company and role. Use the form below to review them.");
     }
-    await request("/api/applications", {
-      method: "POST",
-      token: accessToken,
-      body: {
-        company: job.company,
-        role: job.role,
-        source_url: job.sourceUrl,
-      },
+    await request("create_application", {
+      company: job.company,
+      role: job.role,
+      source_url: job.sourceUrl,
     });
     showStatus("Application saved to your tracker.");
   } catch (error) {
@@ -193,15 +173,11 @@ jobForm.addEventListener("submit", async (event) => {
   try {
     const formData = new FormData(jobForm);
     const ctc = formData.get("ctc");
-    await request("/api/applications", {
-      method: "POST",
-      token: accessToken,
-      body: {
-        company: formData.get("company"),
-        role: formData.get("role"),
-        expected_ctc_lpa: ctc ? Number(ctc) : null,
-        source_url: jobForm.dataset.sourceUrl || undefined,
-      },
+    await request("create_application", {
+      company: formData.get("company"),
+      role: formData.get("role"),
+      expected_ctc_lpa: ctc ? Number(ctc) : null,
+      source_url: jobForm.dataset.sourceUrl || undefined,
     });
     jobForm.reset();
     delete jobForm.dataset.sourceUrl;

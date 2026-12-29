@@ -1,13 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Trackr Job Saver",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Save a job listing from LinkedIn or Wellfound to your Placement Drive Tracker.",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "https://placement-drive-tracker.onrender.com/*",
     "https://*.linkedin.com/*",
     "https://*.wellfound.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.linkedin.com/*"],
+      "js": ["linkedin-tracker.js"],
+      "run_at": "document_idle"
+    }
   ],
   "action": {
     "default_title": "Save job to Trackr",

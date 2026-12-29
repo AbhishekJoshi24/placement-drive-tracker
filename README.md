@@ -65,14 +65,14 @@ The included `render.yaml` Blueprint deploys the Dockerized app and a managed Po
 
 This is a demo configuration, not production hosting. The free web service sleeps after inactivity and can take about a minute to wake. Free PostgreSQL is limited to 1 GB and expires after 30 days. This demo disables Redis and email reminders: free Render services cannot send SMTP traffic on port 587, and reminder jobs need a continuously running worker. Use the Docker Compose setup or upgrade to paid persistent services to enable reminders.
 
-To enable a placement-cell admin, set `ADMIN_EMAILS` in the Render service environment to the comma-separated email addresses of existing accounts. To use the Chrome extension, load it first as described below, then set `CORS_ORIGINS` to its exact `chrome-extension://<extension-id>` origin in Render and redeploy. Keep the extension origin restricted to your own extension ID.
+To enable a placement-cell admin, set `ADMIN_EMAILS` in the Render service environment to the comma-separated email addresses of existing accounts.
 
 ## Analytics, placement admin, and Chrome extension
 
 - Students can review response rate, stage funnel, and average entered CTC in their dashboard. CTC values are optional and stored in LPA.
 - Add the email of an existing account you control to Render's `ADMIN_EMAILS` environment variable to grant it admin access. Create the account before adding its email; new signups cannot claim an allowlisted address. Admins can post, close, and reopen placement drives; new-drive alerts are stored for signed-in accounts and appear in their dashboard. Do not configure this value with a student-controlled email address.
-- To install the extension in Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension/` folder. Copy the extension ID shown by Chrome, set Render's `CORS_ORIGINS` to `chrome-extension://<extension-id>`, and redeploy the web service. The extension logs into your existing Trackr account and uses the signed-in user's application API; it only reads a LinkedIn or Wellfound page after you click its button. Job details are best-effort, so review them before saving if using the form. **Save detected job now** saves the detected title, company, and source link directly.
-- The extension currently connects to `https://placement-drive-tracker.onrender.com`; update `API_ORIGIN` in `extension/popup.js` and the app host permission in `extension/manifest.json` if your Render service uses a different domain.
+- To install the extension in Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension/` folder. Sign in once with your existing Trackr account. The extension watches LinkedIn pages for a successful Easy Apply confirmation and saves the job to that signed-in account; it does not read LinkedIn credentials, submit applications, or claim success when LinkedIn hasn't confirmed it. The detector depends on LinkedIn's page content and may need updates if LinkedIn changes its UI. On other job pages, **Save detected job now** remains a manual option.
+- The extension currently connects to `https://placement-drive-tracker.onrender.com`; update the API origin in `extension/background.js` and the app host permission in `extension/manifest.json` if your Render service uses a different domain.
 
 ## Run a local preview without Docker
 
@@ -117,6 +117,7 @@ Eligibility results are cached in Redis for 60 seconds per batch/CGPA profile. P
 
 ```sh
 python -m unittest discover -s tests
+node --test tests/extension.test.cjs
 ```
 
 ## Configuration
@@ -133,7 +134,6 @@ Docker Compose reads settings from `.env`. Start with `.env.example`; keep real 
 | `GEMINI_API_KEY` | Server-side Google Gemini key required for the assistant. Configure it as a secret in Render; never commit it. |
 | `GEMINI_MODEL` | Gemini model name; defaults to `gemini-3.5-flash-lite`. |
 | `ADMIN_EMAILS` | Comma-separated existing account emails allowed to use the placement admin dashboard. |
-| `CORS_ORIGINS` | Comma-separated browser origins allowed to call the API cross-origin; set the exact Chrome extension origin when using the extension. |
 
 The assistant answers from the app's current placement-drive list and the signed-in user's tracker; it does not search external job boards. Chat messages and the minimum relevant drive/tracker context are sent to Google Gemini to produce a response. Passwords, account emails, and profile identifiers are not sent; chat transcripts are not stored. Tracker changes are only saved after the user confirms them in the chat.
 

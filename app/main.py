@@ -5,7 +5,6 @@ import jwt
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from jwt import InvalidTokenError
 from redis import Redis
@@ -65,17 +64,6 @@ from app.schemas import (
 from app.security import ALGORITHM, create_access_token, hash_password, verify_password
 
 app = FastAPI(title="Placement Drive Tracker", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        origin.strip()
-        for origin in settings.cors_origins.split(",")
-        if origin.strip()
-    ],
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
-)
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 bearer_scheme = HTTPBearer(auto_error=False)
 redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
