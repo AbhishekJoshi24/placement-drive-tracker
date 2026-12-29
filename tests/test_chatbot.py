@@ -3,12 +3,49 @@ import unittest
 from io import BytesIO
 from unittest.mock import patch
 
-from app.chatbot import build_gemini_request, generate_gemini_reply
+from app.chatbot import (
+    build_gemini_request,
+    explicit_delete_action,
+    generate_gemini_reply,
+)
 from app.config import settings
 from app.schemas import AddApplicationAction, ChatMessage, DeleteApplicationAction
 
 
 class ChatbotTests(unittest.TestCase):
+    def test_explicit_delete_command_matches_unique_tracker_entry(self) -> None:
+        tracker = [{"application_id": 17, "company": "saas"}]
+
+        action = explicit_delete_action(
+            "Delete the saas application from my tracker.", tracker
+        )
+
+        self.assertEqual(
+            action,
+            DeleteApplicationAction(
+                type="delete_application", application_id=17
+            ),
+        )
+        self.assertEqual(
+            explicit_delete_action("saas wali file dlete kr placement ki", tracker),
+            DeleteApplicationAction(type="delete_application", application_id=17),
+        )
+
+    def test_explicit_delete_command_ignores_negation_and_ambiguous_company(self) -> None:
+        tracker = [{"application_id": 17, "company": "saas"}]
+        self.assertIsNone(
+            explicit_delete_action("Don't delete saas from my tracker.", tracker)
+        )
+        self.assertIsNone(
+            explicit_delete_action("How do I delete saas from my tracker?", tracker)
+        )
+        self.assertIsNone(
+            explicit_delete_action(
+                "Delete saas from my tracker.",
+                tracker + [{"application_id": 18, "company": "saas"}],
+            )
+        )
+
     def test_gemini_request_omits_sampling_parameters_for_flash_lite(self) -> None:
         with (
             patch.object(settings, "gemini_api_key", "server-only-key"),

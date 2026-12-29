@@ -337,6 +337,37 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(deleted.message, "saas was removed from your tracker.")
         self.assertEqual(main.list_applications(user, self.db), [])
 
+    def test_clear_delete_command_proposes_confirmation_without_gemini(self) -> None:
+        user = self.create_student()
+        application = main.create_application(
+            CompanyApplicationCreate(company="saas", role="Gen ai"), user, self.db
+        )
+        request = ChatRequest(
+            messages=[
+                ChatMessage(
+                    role="user",
+                    content="Delete the saas application from my tracker.",
+                )
+            ]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            side_effect=AssertionError(
+                "Explicit delete commands should not need Gemini."
+            ),
+        ):
+            reply = main.chat(request, user, self.db)
+
+        self.assertEqual(
+            reply.pending_action,
+            DeleteApplicationAction(
+                type="delete_application", application_id=application.id
+            ),
+        )
+        self.assertEqual(main.list_applications(user, self.db), [application])
+
     def test_chat_cannot_delete_another_users_application(self) -> None:
         owner = self.create_student()
         application = main.create_application(

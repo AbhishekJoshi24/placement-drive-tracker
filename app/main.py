@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.chatbot import (
     GeminiNotConfiguredError,
     GeminiServiceError,
+    explicit_delete_action,
     generate_gemini_reply,
 )
 from app.config import settings
@@ -268,22 +269,30 @@ def chat(
             for application in applications
         ],
     }
-    try:
-        result = generate_gemini_reply(request.messages, context)
-    except GeminiNotConfiguredError:
-        raise HTTPException(
-            status_code=503,
-            detail="The assistant is not configured. Set GEMINI_API_KEY on the server.",
-        ) from None
-    except GeminiServiceError:
-        raise HTTPException(
-            status_code=502, detail="The assistant could not answer right now."
-        ) from None
+    delete_action = explicit_delete_action(
+        request.messages[-1].content, context["my_tracker"]
+    )
+    if delete_action is not None:
+        result_message = ""
+        action = delete_action
+    else:
+        try:
+            result = generate_gemini_reply(request.messages, context)
+        except GeminiNotConfiguredError:
+            raise HTTPException(
+                status_code=503,
+                detail="The assistant is not configured. Set GEMINI_API_KEY on the server.",
+            ) from None
+        except GeminiServiceError:
+            raise HTTPException(
+                status_code=502, detail="The assistant could not answer right now."
+            ) from None
+        result_message = result.message
+        action = result.action
 
-    action = result.action
     if isinstance(action, ListDrivesAction):
         return ChatResponse(
-            message=result.message or "Here are the active placement drives.",
+            message=result_message or "Here are the active placement drives.",
             drives=list_drives(user, db),
         )
     if isinstance(action, (UpdateApplicationAction, DeleteApplicationAction)):
@@ -298,20 +307,20 @@ def chat(
                 message="I couldn't find that company in your tracker. Please check its name and try again."
             )
     if isinstance(action, AddApplicationAction):
-        message = result.message or f"I can add {action.company} to your tracker."
+        message = result_message or f"I can add {action.company} to your tracker."
         return ChatResponse(message=message, pending_action=action)
     if isinstance(action, UpdateApplicationAction):
-        message = result.message or "I can update that application in your tracker."
+        message = result_message or "I can update that application in your tracker."
         return ChatResponse(message=message, pending_action=action)
     if isinstance(action, DeleteApplicationAction):
         application = db.get(CompanyApplication, action.application_id)
-        message = result.message or (
+        message = result_message or (
             f"I can remove {application.company} from your tracker."
             if application is not None
             else "I can remove that application from your tracker."
         )
         return ChatResponse(message=message, pending_action=action)
-    return ChatResponse(message=result.message)
+    return ChatResponse(message=result_message)
 
 
 @app.post("/api/chat/actions", response_model=ChatActionResponse)

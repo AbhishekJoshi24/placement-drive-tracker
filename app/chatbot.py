@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -30,6 +31,28 @@ _PROVIDER_KEY = re.compile(r"\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,})\
 _CODE = re.compile(r"```[\s\S]*?```|`[^`\n]*`")
 _CODE_LINE = re.compile(
     r"(?im)^\s*(?:#include\b|(?:async\s+)?(?:def|class|function|const|let|var|import|from|return|public|private|select|insert|update|delete|create)\b).*$"
+)
+_DELETE_COMMAND = re.compile(
+    r"^\s*(?:(?:please|kindly)\s+)?"
+    r"(?:delete|delet|dlete|remove|erase|hata(?:o|do)?|nikal(?:o|do)?)\b"
+    r"|^\s*(?:can|could|would)\s+you\s+"
+    r"(?:(?:please|kindly)\s+)?(?:delete|delet|dlete|remove|erase)\b"
+    r"|^\s*i\s+(?:want|need)\s+(?:you\s+to\s+)?"
+    r"(?:delete|delet|dlete|remove|erase)\b"
+    r"|\b(?:delete|delet|dlete|remove|erase)\b.{0,80}"
+    r"\bfrom\s+my\s+(?:tracker|applications|placement tracker)\b"
+    r"|\b(?:delete|delet|dlete|remove|hata|nikal)\b.{0,24}"
+    r"\b(?:kr|kar|do|karo)\b",
+    re.IGNORECASE,
+)
+_NEGATED_DELETE = re.compile(
+    r"\b(?:do not|don't|dont|never|not|cancel|avoid)\b.{0,40}"
+    r"\b(?:delete|delet|dlete|remove|erase|hata|nikal)\b",
+    re.IGNORECASE,
+)
+_INFORMATIONAL_DELETE = re.compile(
+    r"^\s*(?:how|why|when|where|what|should i|can i|could i|would i)\b",
+    re.IGNORECASE,
 )
 
 _SYSTEM_INSTRUCTIONS = """You are Trackr, a placement-drive assistant. Answer in the user's language.
@@ -123,6 +146,39 @@ class GeminiServiceError(Exception):
 class GeminiReply:
     message: str
     action: ChatAction | None = None
+
+
+def explicit_delete_action(
+    message: str, tracker: list[dict[str, Any]]
+) -> DeleteApplicationAction | None:
+    if (
+        not _DELETE_COMMAND.search(message)
+        or _NEGATED_DELETE.search(message)
+        or _INFORMATIONAL_DELETE.search(message)
+    ):
+        return None
+
+    normalized_message = " ".join(
+        re.findall(r"\w+", unicodedata.normalize("NFKC", message).casefold())
+    )
+    padded_message = f" {normalized_message} "
+    matches = []
+    for item in tracker:
+        company = item.get("company")
+        application_id = item.get("application_id")
+        if not isinstance(company, str) or not isinstance(application_id, int):
+            continue
+        normalized_company = " ".join(
+            re.findall(r"\w+", unicodedata.normalize("NFKC", company).casefold())
+        )
+        if normalized_company and f" {normalized_company} " in padded_message:
+            matches.append(application_id)
+
+    if len(matches) != 1:
+        return None
+    return DeleteApplicationAction(
+        type="delete_application", application_id=matches[0]
+    )
 
 
 def redact_sensitive_text(value: str) -> str:
