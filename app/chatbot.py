@@ -145,7 +145,7 @@ def build_gemini_request(
             for message in messages
         ],
         "tools": [{"functionDeclarations": _FUNCTION_DECLARATIONS}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 700},
+        "generationConfig": {"maxOutputTokens": 700},
     }
     model = quote(settings.gemini_model, safe="-_.")
     return Request(

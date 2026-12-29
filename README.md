@@ -117,7 +117,7 @@ Docker Compose reads settings from `.env`. Start with `.env.example`; keep real 
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login; use a provider-specific app password where required. |
 | `MAIL_FROM` | Sender name and address displayed in email. |
 | `GEMINI_API_KEY` | Server-side Google Gemini key required for the assistant. Configure it as a secret in Render; never commit it. |
-| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-2.5-flash`. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-3.5-flash-lite`. |
 
 The assistant answers from the app's current placement-drive list and the signed-in user's tracker; it does not search external job boards. Chat messages and the minimum relevant drive/tracker context are sent to Google Gemini to produce a response. Passwords, account emails, and profile identifiers are not sent; chat transcripts are not stored. Tracker changes are only saved after the user confirms them in the chat.
 

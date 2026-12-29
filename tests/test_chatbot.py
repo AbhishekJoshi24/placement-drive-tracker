@@ -9,6 +9,23 @@ from app.schemas import AddApplicationAction, ChatMessage
 
 
 class ChatbotTests(unittest.TestCase):
+    def test_gemini_request_omits_sampling_parameters_for_flash_lite(self) -> None:
+        with (
+            patch.object(settings, "gemini_api_key", "server-only-key"),
+            patch.object(settings, "gemini_model", "gemini-3.5-flash-lite"),
+        ):
+            request = build_gemini_request(
+                [ChatMessage(role="user", content="List active drives")], {}
+            )
+
+        payload = json.loads(request.data)
+        self.assertTrue(
+            request.full_url.endswith(
+                "/models/gemini-3.5-flash-lite:generateContent"
+            )
+        )
+        self.assertEqual(payload["generationConfig"], {"maxOutputTokens": 700})
+
     def test_gemini_request_redacts_credentials_and_account_identifiers(self) -> None:
         with patch.object(settings, "gemini_api_key", "server-only-key"):
             request = build_gemini_request(
