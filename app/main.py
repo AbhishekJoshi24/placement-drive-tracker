@@ -18,10 +18,14 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.eligibility import evaluate_eligibility
-from app.models import Drive, Reminder, User
+from app.models import CompanyApplication, Drive, LoginEvent, Reminder, User
 from app.schemas import (
+    CompanyApplicationCreate,
+    CompanyApplicationResponse,
+    CompanyApplicationUpdate,
     DriveResponse,
     LoginRequest,
+    LoginHistoryResponse,
     ProfileUpdate,
     RegisterRequest,
     ReminderResponse,
@@ -92,7 +96,21 @@ def login(request: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
     user = db.scalar(select(User).where(User.email == request.email))
     if user is None or not verify_password(request.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect.")
+    db.add(LoginEvent(user_id=user.id))
+    db.commit()
     return TokenResponse(access_token=create_access_token(user.id))
+
+
+@app.get("/api/me/login-history", response_model=list[LoginHistoryResponse])
+def get_login_history(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[LoginEvent]:
+    return db.scalars(
+        select(LoginEvent)
+        .where(LoginEvent.user_id == user.id)
+        .order_by(LoginEvent.logged_in_at.desc(), LoginEvent.id.desc())
+        .limit(25)
+    ).all()
 
 
 @app.get("/api/me", response_model=UserResponse)
@@ -114,6 +132,68 @@ def update_profile(
     db.commit()
     db.refresh(user)
     return user
+
+
+@app.get("/api/applications", response_model=list[CompanyApplicationResponse])
+def list_applications(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> list[CompanyApplication]:
+    return db.scalars(
+        select(CompanyApplication)
+        .where(CompanyApplication.user_id == user.id)
+        .order_by(CompanyApplication.updated_at.desc(), CompanyApplication.id.desc())
+    ).all()
+
+
+@app.post(
+    "/api/applications",
+    response_model=CompanyApplicationResponse,
+    status_code=201,
+)
+def create_application(
+    request: CompanyApplicationCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CompanyApplication:
+    application = CompanyApplication(
+        user_id=user.id,
+        company=request.company,
+        role=request.role,
+        current_stage="Resume submitted",
+    )
+    db.add(application)
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+@app.patch(
+    "/api/applications/{application_id}",
+    response_model=CompanyApplicationResponse,
+)
+def update_application(
+    application_id: int,
+    request: CompanyApplicationUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CompanyApplication:
+    application = db.scalar(
+        select(CompanyApplication).where(
+            CompanyApplication.id == application_id,
+            CompanyApplication.user_id == user.id,
+        )
+    )
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+
+    updates = request.model_dump(exclude_unset=True)
+    if "current_stage" in updates and updates["current_stage"] is None:
+        raise HTTPException(status_code=422, detail="Current stage must not be null.")
+    for field, value in updates.items():
+        setattr(application, field, value)
+    db.commit()
+    db.refresh(application)
+    return application
 
 
 @app.get("/api/drives", response_model=list[DriveResponse])

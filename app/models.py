@@ -32,6 +32,12 @@ class User(Base):
     reminders: Mapped[list["Reminder"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    applications: Mapped[list["CompanyApplication"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    login_events: Mapped[list["LoginEvent"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Drive(Base):
@@ -69,3 +75,36 @@ class Reminder(Base):
 
     user: Mapped[User] = relationship(back_populates="reminders")
     drive: Mapped[Drive] = relationship(back_populates="reminders")
+
+
+class CompanyApplication(Base):
+    __tablename__ = "user_applications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    company: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    current_stage: Mapped[str] = mapped_column(String(40))
+    note: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="applications")
+
+
+class LoginEvent(Base):
+    __tablename__ = "login_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    logged_in_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    user: Mapped[User] = relationship(back_populates="login_events")

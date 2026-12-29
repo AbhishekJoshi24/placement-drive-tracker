@@ -8,8 +8,14 @@ from sqlalchemy.orm import Session
 
 from app import main
 from app.database import Base
-from app.models import Drive, User
-from app.schemas import LoginRequest, ProfileUpdate, RegisterRequest
+from app.models import CompanyApplication, Drive, LoginEvent, User
+from app.schemas import (
+    CompanyApplicationCreate,
+    CompanyApplicationUpdate,
+    LoginRequest,
+    ProfileUpdate,
+    RegisterRequest,
+)
 
 
 class MemoryCache:
@@ -85,7 +91,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 409)
 
     def test_login_rejects_incorrect_password(self) -> None:
-        self.create_student()
+        user = self.create_student()
 
         with self.assertRaises(HTTPException) as caught:
             main.login(
@@ -94,6 +100,31 @@ class ApiTests(unittest.TestCase):
             )
 
         self.assertEqual(caught.exception.status_code, 401)
+        self.assertEqual(
+            self.db.query(LoginEvent).filter_by(user_id=user.id).count(), 0
+        )
+
+    def test_successful_login_is_saved_to_user_scoped_history(self) -> None:
+        user = self.create_student()
+        main.login(
+            LoginRequest(email="student@example.com", password="strong-password"),
+            self.db,
+        )
+        other_user = User(
+            email="another@example.com",
+            full_name="Another Student",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(other_user)
+        self.db.commit()
+
+        history = main.get_login_history(user, self.db)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].user_id, user.id)
+        self.assertIsNotNone(history[0].logged_in_at)
+        self.assertEqual(main.get_login_history(other_user, self.db), [])
 
     def test_profile_does_not_accept_null_values(self) -> None:
         user = self.create_student()
@@ -102,6 +133,57 @@ class ApiTests(unittest.TestCase):
             main.update_profile(ProfileUpdate(cgpa=None), user, self.db)
 
         self.assertEqual(caught.exception.status_code, 422)
+
+    def test_company_application_is_saved_and_progress_can_be_updated(self) -> None:
+        user = self.create_student()
+        request = CompanyApplicationCreate(
+            company="  Example Co  ", role="  Software Engineer  "
+        )
+
+        application = main.create_application(request, user, self.db)
+        application = main.update_application(
+            application.id,
+            CompanyApplicationUpdate(
+                current_stage="Technical round", note="  Interview scheduled  "
+            ),
+            user,
+            self.db,
+        )
+
+        self.assertEqual(application.company, "Example Co")
+        self.assertEqual(application.role, "Software Engineer")
+        self.assertEqual(application.current_stage, "Technical round")
+        self.assertEqual(application.note, "Interview scheduled")
+        self.assertEqual(
+            main.list_applications(user, self.db),
+            [self.db.get(CompanyApplication, application.id)],
+        )
+
+    def test_company_application_is_private_to_its_owner(self) -> None:
+        owner = self.create_student()
+        application = main.create_application(
+            CompanyApplicationCreate(company="Private Co"), owner, self.db
+        )
+        another_user = User(
+            email="another@example.com",
+            full_name="Another Student",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(another_user)
+        self.db.commit()
+
+        self.assertEqual(main.list_applications(another_user, self.db), [])
+        with self.assertRaises(HTTPException) as caught:
+            main.update_application(
+                application.id,
+                CompanyApplicationUpdate(current_stage="Offer"),
+                another_user,
+                self.db,
+            )
+
+        self.assertEqual(caught.exception.status_code, 404)
 
     def test_reminder_requires_email_configuration(self) -> None:
         user = self.create_student()

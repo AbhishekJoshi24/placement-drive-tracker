@@ -2,6 +2,8 @@
 
 A student-facing placement dashboard that matches a student's graduating batch and CGPA against active company drives, shows application deadlines, and schedules email reminders.
 
+Signed-in students can also add their own company applications and track resume, assessment, interview, and offer stages with a short progress note. Application records are private to the account that created them and are stored in the configured database.
+
 ## Stack
 
 - FastAPI + SQLAlchemy + Alembic
@@ -87,6 +89,8 @@ Open [http://localhost:8000](http://localhost:8000); the migration seeds the sam
 
 - `POST /api/auth/register`, `POST /api/auth/login` — create an account or obtain a bearer token.
 - `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile.
+- `GET /api/me/login-history` — view the latest 25 successful sign-ins for the authenticated account. Login history stores timestamps only, never passwords.
+- `GET /api/applications`, `POST /api/applications`, `PATCH /api/applications/{application_id}` — list, add, and update the signed-in student's private company application tracker.
 - `GET /api/drives` — list active drives with profile-specific eligibility and deadline details.
 - `POST /api/drives/{drive_id}/reminders` — queue an immediate schedule-confirmation email and a follow-up reminder for the day before the deadline.
 - `GET /api/health` — check PostgreSQL and Redis connectivity.

@@ -23,9 +23,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=5">
+    <link rel="stylesheet" href="/static/style.css?v=7">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/gsap.min.js" defer></script>
-    <script src="/static/app.js?v=2" defer></script>
+    <script src="/static/app.js?v=4" defer></script>
   </head>
   <body>
     <div class="shell">
@@ -51,6 +51,21 @@
           <span class="ambient-glow ambient-glow-one"></span>
           <span class="ambient-glow ambient-glow-two"></span>
           <span class="ambient-glow ambient-glow-three"></span>
+          <div class="coding-ambience">
+            <div class="code-window code-window-top">
+              <div class="code-window-bar"><span class="window-dots">● ● ●</span><span>interview.js</span><span class="live-tag">LIVE</span></div>
+              <pre><span>01</span> const solve = (problem) =&gt; {
+<span>02</span>   think(); practice();
+<span>03</span>   return <strong>"offer"</strong>;
+<span>04</span> };</pre>
+            </div>
+            <div class="interview-prompt">
+              <span class="interview-status"><i></i> MOCK INTERVIEW</span>
+              <p>How do you approach a tough bug?</p>
+              <span class="typing-caret"></span>
+            </div>
+            <div class="code-orbit">&lt;/&gt;</div>
+          </div>
         </div>
         <header class="topbar">
           <div class="breadcrumb">Workspace <span>/</span> <strong>Dashboard</strong></div>
@@ -60,7 +75,7 @@
         <section id="auth-view" class="auth-layout">
           <div class="auth-copy">
             <span class="eyebrow"><span class="eyebrow-dot"></span> YOUR NEXT CHAPTER STARTS HERE</span>
-            <h1>Make your<br>next move <span>count.</span></h1>
+            <h1>Make your<br>next move <span id="hero-word" class="hero-word" aria-live="off">count.</span></h1>
             <p>Every placement drive. Your eligibility. One clear view.</p>
             <div class="auth-proof"><div class="proof-avatars"><span>✦</span><span>↗</span><span>✓</span></div><span>Less scrambling, more applying.</span></div>
           </div>
@@ -108,6 +123,11 @@
             <article class="stat-card"><div class="stat-top"><span>Applications closing</span><span class="stat-icon">◷</span></div><div class="stat-value" id="closing-count">—</div><div class="stat-foot">In the next 30 days</div></article>
             <article class="stat-card"><div class="stat-top"><span>Your profile</span><span class="stat-icon">◎</span></div><div class="profile-stat" id="profile-stat">—</div><div class="stat-foot" id="profile-foot">Batch · CGPA</div></article>
           </section>
+          <section class="applications-section">
+            <div class="section-heading"><div><span class="eyebrow">YOUR JOB SEARCH</span><h2>My applications <span class="count-pill" id="application-count">0</span></h2></div><button class="primary-button add-application-button" id="add-application" type="button">Add a company <span>＋</span></button></div>
+            <div id="application-list" class="application-list"></div>
+            <div id="application-empty" class="empty-state"><span>✳</span><h3>Your tracker starts here</h3><p>Add a company to keep your interview progress in one place.</p></div>
+          </section>
           <section class="drives-section">
             <div class="section-heading"><div><span class="eyebrow">OPPORTUNITIES</span><h2>Drives for you <span class="count-pill" id="drive-count">0</span></h2></div><div class="filter-group" role="group" aria-label="Filter drives"><button class="filter-button active" data-filter="all">All drives</button><button class="filter-button" data-filter="eligible">Eligible</button></div></div>
             <div id="drive-list" class="drive-list"></div>
@@ -128,6 +148,16 @@
         <div class="field-row"><div class="field"><label for="edit-batch">Graduation batch</label><input id="edit-batch" name="batch" type="number" min="2000" max="2100" required></div><div class="field"><label for="edit-cgpa">CGPA</label><input id="edit-cgpa" name="cgpa" type="number" min="0" max="10" step="0.01" required></div></div>
         <button class="primary-button" type="submit">Save changes <span>→</span></button>
         <p class="form-error" id="profile-error" role="alert"></p>
+      </form>
+    </dialog>
+    <dialog id="application-dialog">
+      <form method="dialog" class="dialog-close-row"><button aria-label="Close">×</button></form>
+      <span class="eyebrow">YOUR JOB SEARCH</span><h2>Add a company</h2><p>Track each role and move it through your placement stages.</p>
+      <form id="application-form">
+        <div class="field"><label for="application-company">Company name</label><input id="application-company" name="company" maxlength="120" required placeholder="e.g. Acme Technologies"></div>
+        <div class="field"><label for="application-role">Role <span class="optional-label">optional</span></label><input id="application-role" name="role" maxlength="160" placeholder="e.g. Software Engineer"></div>
+        <button class="primary-button" id="application-submit" type="submit">Add to my tracker <span>→</span></button>
+        <p class="form-error" id="application-error" role="alert"></p>
       </form>
     </dialog>
   </body>

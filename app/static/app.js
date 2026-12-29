@@ -8,11 +8,27 @@ const authError = document.querySelector("#auth-error");
 const authStatus = document.querySelector("#auth-status");
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const tokenKey = "trackr-access-token";
+const heroWord = document.querySelector("#hero-word");
+const heroWords = ["count.", "matter.", "shine.", "happen."];
+document.body.classList.add("auth-visible");
 document.documentElement.classList.toggle("gsap-enabled", Boolean(window.gsap));
 let authMode = "login";
 let currentUser;
 let drives = [];
+let applications = [];
 let activeFilter = "all";
+let heroWordIndex = 0;
+let heroWordInterval;
+let heroWordTimeout;
+const applicationStages = [
+  "Resume submitted",
+  "Resume shortlisted",
+  "Online assessment",
+  "Technical round",
+  "HR round",
+  "Offer",
+  "Rejected",
+];
 
 document.querySelector("#today-label").textContent = new Intl.DateTimeFormat("en", {
   weekday: "short",
@@ -36,6 +52,34 @@ function animateAuthEntrance() {
       stagger: 0.07,
     }, "-=0.3");
 }
+
+function startHeroWordRotation() {
+  if (heroWordInterval || prefersReducedMotion.matches) return;
+  heroWordInterval = window.setInterval(() => {
+    if (!document.body.classList.contains("auth-visible")) return;
+    heroWord.classList.add("word-changing");
+    heroWordTimeout = window.setTimeout(() => {
+      heroWordIndex = (heroWordIndex + 1) % heroWords.length;
+      heroWord.textContent = heroWords[heroWordIndex];
+      heroWord.classList.remove("word-changing");
+    }, 180);
+  }, 2600);
+}
+
+function stopHeroWordRotation() {
+  window.clearInterval(heroWordInterval);
+  window.clearTimeout(heroWordTimeout);
+  heroWordInterval = undefined;
+  heroWord.classList.remove("word-changing");
+}
+
+prefersReducedMotion.addEventListener("change", () => {
+  if (prefersReducedMotion.matches) {
+    stopHeroWordRotation();
+  } else if (document.body.classList.contains("auth-visible")) {
+    startHeroWordRotation();
+  }
+});
 
 function animateDashboardEntrance() {
   if (!window.gsap || prefersReducedMotion.matches) return;
@@ -96,6 +140,7 @@ themeToggle.addEventListener("click", () => {
 });
 
 animateAuthEntrance();
+startHeroWordRotation();
 window.addEventListener("load", () => {
   if (window.gsap) {
     const gsapWasReady = document.documentElement.classList.contains("gsap-enabled");
@@ -202,6 +247,8 @@ authForm.addEventListener("submit", async (event) => {
 });
 
 async function showDashboard() {
+  stopHeroWordRotation();
+  document.body.classList.remove("auth-visible");
   authView.hidden = true;
   dashboardView.hidden = false;
   dashboardLoading.hidden = false;
@@ -216,7 +263,10 @@ async function showDashboard() {
   }
   try {
     currentUser = await api("/api/me");
-    drives = await api("/api/drives");
+    [drives, applications] = await Promise.all([
+      api("/api/drives"),
+      api("/api/applications"),
+    ]);
     document.querySelector("#logout-button").hidden = false;
     dashboardLoading.hidden = true;
     dashboardContent.hidden = false;
@@ -235,6 +285,8 @@ async function showDashboard() {
 }
 
 function showAuth() {
+  document.body.classList.add("auth-visible");
+  startHeroWordRotation();
   currentUser = undefined;
   if (authMode !== "login") setAuthMode("login");
   dashboardView.hidden = true;
@@ -265,6 +317,130 @@ function renderDashboard() {
   document.querySelector("#eligible-count").textContent = String(eligibleDrives.length).padStart(2, "0");
   document.querySelector("#closing-count").textContent = String(closingSoon.length).padStart(2, "0");
   renderDrives();
+  renderApplications();
+}
+
+function renderApplications() {
+  const list = document.querySelector("#application-list");
+  list.replaceChildren();
+  document.querySelector("#application-count").textContent = String(applications.length);
+  document.querySelector("#application-empty").hidden = applications.length > 0;
+  applications.forEach((application) => list.append(createApplicationCard(application)));
+}
+
+function createApplicationCard(application) {
+  const card = document.createElement("article");
+  card.className = "application-card";
+  card.dataset.applicationId = String(application.id);
+  const toggle = document.createElement("button");
+  toggle.className = "application-toggle";
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", "false");
+  const mark = document.createElement("span");
+  mark.className = "company-mark";
+  mark.textContent = application.company.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("");
+  const summary = document.createElement("span");
+  summary.className = "application-summary";
+  const company = document.createElement("strong");
+  company.textContent = application.company;
+  const role = document.createElement("span");
+  role.textContent = application.role || "Role not specified";
+  summary.append(company, role);
+  const stage = document.createElement("span");
+  stage.className = "application-stage";
+  stage.textContent = application.current_stage;
+  const arrow = document.createElement("span");
+  arrow.className = "application-arrow";
+  arrow.textContent = "⌄";
+  toggle.append(mark, summary, stage, arrow);
+
+  const panel = document.createElement("div");
+  panel.className = "application-panel";
+  panel.hidden = true;
+  const progress = document.createElement("ol");
+  progress.className = "stage-progress";
+  applicationStages.forEach((stageName) => {
+    const item = document.createElement("li");
+    item.textContent = stageName;
+    if (stageName === application.current_stage) item.classList.add("current");
+    if (application.current_stage !== "Rejected" &&
+        applicationStages.indexOf(stageName) < applicationStages.indexOf(application.current_stage)) {
+      item.classList.add("completed");
+    }
+    progress.append(item);
+  });
+  const form = document.createElement("form");
+  form.className = "progress-form";
+  const stageField = document.createElement("div");
+  stageField.className = "field";
+  const stageLabel = document.createElement("label");
+  stageLabel.textContent = "Where are you in the process?";
+  const stageSelect = document.createElement("select");
+  stageSelect.name = "current_stage";
+  stageSelect.className = "application-stage-select";
+  applicationStages.forEach((stageName) => {
+    const option = document.createElement("option");
+    option.value = stageName;
+    option.textContent = stageName;
+    option.selected = stageName === application.current_stage;
+    stageSelect.append(option);
+  });
+  stageField.append(stageLabel, stageSelect);
+  const noteField = document.createElement("div");
+  noteField.className = "field";
+  const noteLabel = document.createElement("label");
+  noteLabel.textContent = "Quick update";
+  const noteInput = document.createElement("input");
+  noteInput.type = "text";
+  noteInput.name = "note";
+  noteInput.maxLength = 240;
+  noteInput.placeholder = "e.g. OA scheduled for Friday";
+  noteInput.value = application.note || "";
+  noteField.append(noteLabel, noteInput);
+  const saveButton = document.createElement("button");
+  saveButton.className = "profile-button progress-save";
+  saveButton.type = "submit";
+  saveButton.textContent = "Save progress";
+  form.append(stageField, noteField, saveButton);
+  form.addEventListener("submit", (event) => saveApplicationProgress(event, application.id, saveButton));
+  toggle.addEventListener("click", () => {
+    const expanded = toggle.getAttribute("aria-expanded") === "true";
+    toggle.setAttribute("aria-expanded", String(!expanded));
+    panel.hidden = expanded;
+  });
+  panel.append(progress, form);
+  card.append(toggle, panel);
+  return card;
+}
+
+async function saveApplicationProgress(event, applicationId, button) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  button.disabled = true;
+  try {
+    const updated = await api(`/api/applications/${applicationId}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        current_stage: form.get("current_stage"),
+        note: form.get("note"),
+      }),
+    });
+    applications = applications.map((application) =>
+      application.id === applicationId ? updated : application
+    );
+    renderApplications();
+    const updatedCard = [...document.querySelectorAll(".application-card")]
+      .find((card) => card.dataset.applicationId === String(updated.id));
+    if (updatedCard) {
+      const updatedToggle = updatedCard.querySelector(".application-toggle");
+      updatedToggle.setAttribute("aria-expanded", "true");
+      updatedCard.querySelector(".application-panel").hidden = false;
+    }
+    showToast("Application progress saved.");
+  } catch (error) {
+    showToast(error.message);
+    button.disabled = false;
+  }
 }
 
 function renderDrives() {
@@ -337,6 +513,38 @@ document.querySelector("#logout-button").addEventListener("click", () => {
 
 document.querySelector("#retry-dashboard").addEventListener("click", showDashboard);
 
+const applicationDialog = document.querySelector("#application-dialog");
+document.querySelector("#add-application").addEventListener("click", () => {
+  document.querySelector("#application-form").reset();
+  document.querySelector("#application-error").textContent = "";
+  applicationDialog.showModal();
+  document.querySelector("#application-company").focus();
+});
+
+document.querySelector("#application-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const button = document.querySelector("#application-submit");
+  button.disabled = true;
+  try {
+    const application = await api("/api/applications", {
+      method: "POST",
+      body: JSON.stringify({
+        company: form.get("company"),
+        role: form.get("role"),
+      }),
+    });
+    applications.unshift(application);
+    renderApplications();
+    applicationDialog.close();
+    showToast(`${application.company} added to your tracker.`);
+  } catch (error) {
+    document.querySelector("#application-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 const profileDialog = document.querySelector("#profile-dialog");
 document.querySelector("#edit-profile").addEventListener("click", () => {
   document.querySelector("#edit-name").value = currentUser.full_name;
@@ -359,6 +567,7 @@ document.querySelector("#profile-form").addEventListener("submit", async (event)
       }),
     });
     drives = await api("/api/drives");
+    applications = await api("/api/applications");
     profileDialog.close();
     renderDashboard();
     showToast("Profile and eligibility updated.");
