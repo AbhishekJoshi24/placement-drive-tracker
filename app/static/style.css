@@ -284,11 +284,15 @@ button { cursor: pointer; }
 .chat-form button { width: 38px; border: 0; border-radius: 8px; background: var(--green); color: #fff; font-size: 19px; }
 .chat-form button:disabled, .chat-action-buttons button:disabled { cursor: wait; opacity: .6; }
 .chatbot-footnote { margin: 0; padding: 0 12px 10px; color: var(--muted); font-size: 8px; text-align: center; }
-dialog { width: min(430px, calc(100% - 30px)); border: 1px solid var(--line); border-radius: 13px; padding: 28px; box-shadow: 0 18px 70px #15291f30; }
+dialog { width: min(430px, calc(100% - 30px)); max-height: min(90vh, 760px); overflow-y: auto; border: 1px solid var(--line); border-radius: 13px; padding: 28px; box-shadow: 0 18px 70px #15291f30; }
 dialog::backdrop { background: #17251e77; backdrop-filter: blur(2px); }
 dialog h2 { margin-top: 12px; }
 .dialog-close-row { display: flex; justify-content: end; margin: -13px -11px 4px; }
 .dialog-close-row button { border: 0; background: transparent; color: #778078; font-size: 22px; }
+.account-security-section { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
+.account-security-section h3 { margin: 8px 0 5px; font: 700 15px Manrope, sans-serif; }
+.account-security-section > p { margin: 0 0 15px; color: var(--muted); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.account-security-section > p strong { color: var(--ink); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @keyframes orbit { to { transform: rotate(360deg); } }

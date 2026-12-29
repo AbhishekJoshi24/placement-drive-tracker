@@ -47,6 +47,7 @@ from app.schemas import (
     ChatActionResponse,
     ChatRequest,
     ChatResponse,
+    CredentialUpdate,
     DeleteApplicationAction,
     DriveResponse,
     DriveNotificationResponse,
@@ -207,6 +208,56 @@ def update_profile(
     for field, value in updates.items():
         setattr(user, field, value)
     db.commit()
+    db.refresh(user)
+    return serialize_user(user)
+
+
+@app.patch("/api/me/credentials", response_model=UserResponse)
+def update_credentials(
+    request: CredentialUpdate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    if not verify_password(request.current_password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+
+    email_changed = request.email is not None and request.email != user.email
+    password_changed = request.new_password is not None
+    if not email_changed and not password_changed:
+        raise HTTPException(
+            status_code=422,
+            detail="Enter a new login email or password different from the current one.",
+        )
+
+    if email_changed and request.email is not None:
+        if is_admin(user) and not is_admin_email(request.email):
+            raise HTTPException(
+                status_code=409,
+                detail="Add the new email to Render's ADMIN_EMAILS before changing this admin login.",
+            )
+        if not is_admin(user) and is_admin_email(request.email):
+            raise HTTPException(
+                status_code=409,
+                detail="This email is reserved for a placement admin account.",
+            )
+        existing_user = db.scalar(select(User).where(User.email == request.email))
+        if existing_user is not None and existing_user.id != user.id:
+            raise HTTPException(
+                status_code=409,
+                detail="An account with this email already exists.",
+            )
+        user.email = request.email
+
+    if request.new_password is not None:
+        user.password_hash = hash_password(request.new_password)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="An account with this email already exists."
+        ) from None
     db.refresh(user)
     return serialize_user(user)
 

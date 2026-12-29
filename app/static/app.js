@@ -1197,6 +1197,9 @@ document.querySelector("#edit-profile").addEventListener("click", () => {
   document.querySelector("#edit-batch").value = currentUser.batch;
   document.querySelector("#edit-cgpa").value = currentUser.cgpa;
   document.querySelector("#profile-error").textContent = "";
+  document.querySelector("#current-login-email").textContent = currentUser.email;
+  document.querySelector("#credentials-error").textContent = "";
+  document.querySelector("#credentials-form").reset();
   profileDialog.showModal();
 });
 
@@ -1219,6 +1222,50 @@ document.querySelector("#profile-form").addEventListener("submit", async (event)
     showToast("Profile and eligibility updated.");
   } catch (error) {
     document.querySelector("#profile-error").textContent = error.message;
+  }
+});
+
+document.querySelector("#credentials-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const credentialsForm = event.currentTarget;
+  const form = new FormData(credentialsForm);
+  const email = String(form.get("email") || "").trim();
+  const confirmEmail = String(form.get("confirm_email") || "").trim();
+  const newPassword = String(form.get("new_password") || "");
+  const confirmPassword = String(form.get("confirm_new_password") || "");
+  const error = document.querySelector("#credentials-error");
+  if (email.toLowerCase() !== confirmEmail.toLowerCase()) {
+    error.textContent = "The new login emails do not match.";
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    error.textContent = "The new passwords do not match.";
+    return;
+  }
+  if (!email && !newPassword) {
+    error.textContent = "Enter a new login email or password.";
+    return;
+  }
+
+  const payload = { current_password: String(form.get("current_password") || "") };
+  if (email) payload.email = email;
+  if (newPassword) payload.new_password = newPassword;
+  const button = document.querySelector("#credentials-submit");
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    currentUser = await api("/api/me/credentials", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+    document.querySelector("#current-login-email").textContent = currentUser.email;
+    credentialsForm.reset();
+    profileDialog.close();
+    showToast("Login details updated. Use them next time you sign in.");
+  } catch (requestError) {
+    error.textContent = requestError.message;
+  } finally {
+    button.disabled = false;
   }
 });
 

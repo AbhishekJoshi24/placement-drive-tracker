@@ -71,6 +71,7 @@ To enable a placement-cell admin, set `ADMIN_EMAILS` in the Render service envir
 
 - Students can review response rate, stage funnel, and average entered CTC in their dashboard. CTC values are optional and stored in LPA.
 - Add the email of an existing account you control to Render's `ADMIN_EMAILS` environment variable to grant it admin access. Create the account before adding its email; new signups cannot claim an allowlisted address. Admins can post, close, and reopen placement drives; new-drive alerts are stored for signed-in accounts and appear in their dashboard. Do not configure this value with a student-controlled email address.
+- Signed-in users can change their login email or password from **Edit profile → Change login details** after confirming their current password. Admin email changes only work when the new email is already in Render's `ADMIN_EMAILS` allowlist.
 - To install the extension in Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension/` folder. Sign in once with your existing Trackr account. The extension watches LinkedIn pages for a successful Easy Apply confirmation and saves the job to that signed-in account; it does not read LinkedIn credentials, submit applications, or claim success when LinkedIn hasn't confirmed it. Confirmed imports appear in a separate **LinkedIn applications** section, with a sync status near the top of the dashboard that refreshes while the dashboard is open. The detector depends on LinkedIn's page content and may need updates if LinkedIn changes its UI. On other job pages, **Save detected job now** remains a manual option.
 - The extension currently connects to `https://placement-drive-tracker.onrender.com`; update the API origin in `extension/background.js` and the app host permission in `extension/manifest.json` if your Render service uses a different domain.
 
@@ -100,7 +101,7 @@ Open [http://localhost:8000](http://localhost:8000); the migration seeds the sam
 ## API overview
 
 - `POST /api/auth/register`, `POST /api/auth/login` — create an account or obtain a bearer token.
-- `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile.
+- `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile; `PATCH /api/me/credentials` changes login details after verifying the current password.
 - `GET /api/me/login-history` — view the latest 25 successful sign-ins for the authenticated account. Login history stores timestamps only, never passwords.
 - `GET /api/applications`, `POST /api/applications`, `PATCH /api/applications/{application_id}` — list, add, and update the signed-in student's private company application tracker.
 - `GET /api/analytics` — view the signed-in student's application totals, response rate, stage funnel, and entered CTC average.

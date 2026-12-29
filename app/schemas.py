@@ -70,6 +70,23 @@ class ProfileUpdate(BaseModel):
         return normalized
 
 
+class CredentialUpdate(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    email: EmailStr | None = None
+    new_password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: EmailStr | None) -> str | None:
+        return str(value).lower() if value is not None else None
+
+    @model_validator(mode="after")
+    def require_credential_change(self) -> "CredentialUpdate":
+        if self.email is None and self.new_password is None:
+            raise ValueError("Provide a new login email or password.")
+        return self
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

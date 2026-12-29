@@ -20,6 +20,7 @@ from app.schemas import (
     ChatRequest,
     CompanyApplicationCreate,
     CompanyApplicationUpdate,
+    CredentialUpdate,
     DeleteApplicationAction,
     ListDrivesAction,
     LoginRequest,
@@ -144,6 +145,78 @@ class ApiTests(unittest.TestCase):
             main.update_profile(ProfileUpdate(cgpa=None), user, self.db)
 
         self.assertEqual(caught.exception.status_code, 422)
+
+    def test_account_credentials_require_the_current_password(self) -> None:
+        user = self.create_student()
+
+        with self.assertRaises(HTTPException) as caught:
+            main.update_credentials(
+                CredentialUpdate(
+                    current_password="wrong-password",
+                    new_password="replacement-password",
+                ),
+                user,
+                self.db,
+            )
+
+        self.assertEqual(caught.exception.status_code, 401)
+        self.assertTrue(main.verify_password("strong-password", user.password_hash))
+
+    def test_user_can_change_login_email_and_password(self) -> None:
+        user = self.create_student()
+
+        updated = main.update_credentials(
+            CredentialUpdate(
+                current_password="strong-password",
+                email="NEW-LOGIN@example.com",
+                new_password="replacement-password",
+            ),
+            user,
+            self.db,
+        )
+
+        self.assertEqual(updated.email, "new-login@example.com")
+        self.assertTrue(main.verify_password("replacement-password", user.password_hash))
+        self.assertFalse(main.verify_password("strong-password", user.password_hash))
+
+    def test_admin_cannot_change_login_to_non_allowlisted_email(self) -> None:
+        admin = User(
+            email="admin@example.com",
+            full_name="Placement Admin",
+            batch=2027,
+            cgpa=8.0,
+            password_hash=main.hash_password("strong-password"),
+        )
+        self.db.add(admin)
+        self.db.commit()
+
+        with patch.object(main.settings, "admin_emails", "admin@example.com"):
+            with self.assertRaises(HTTPException) as caught:
+                main.update_credentials(
+                    CredentialUpdate(
+                        current_password="strong-password",
+                        email="new-admin@example.com",
+                    ),
+                    admin,
+                    self.db,
+                )
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(admin.email, "admin@example.com")
+        with patch.object(
+            main.settings, "admin_emails", "admin@example.com,new-admin@example.com"
+        ):
+            updated = main.update_credentials(
+                CredentialUpdate(
+                    current_password="strong-password",
+                    email="new-admin@example.com",
+                ),
+                admin,
+                self.db,
+            )
+
+        self.assertEqual(updated.email, "new-admin@example.com")
+        self.assertEqual(updated.role, "admin")
 
     def test_company_application_is_saved_and_progress_can_be_updated(self) -> None:
         user = self.create_student()
