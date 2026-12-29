@@ -1,10 +1,26 @@
 # Placement Drive Tracker
 
-A student-facing placement dashboard that matches a student's graduating batch and CGPA against active company drives, shows application deadlines, and schedules email reminders.
+A placement dashboard for students to discover campus drives, track applications, and review their job-search progress.
 
-Signed-in students can also add their own company applications and track resume, assessment, interview, and offer stages with a short progress note. Application records are private to the account that created them and are stored in the configured database.
+Students can filter drives by eligibility, track applications from resume submission through interviews and offers, and review analytics. Application data is private to the signed-in account.
 
-The dashboard includes application analytics, persistent alerts for new placement drives, and an admin workspace for authorized placement-cell accounts. Admin access is configured on the server and cannot be granted by signing up.
+The app also includes alerts for new placement drives, a placement assistant, and an admin workspace for authorized placement-cell accounts.
+
+## Live demo
+
+Open the [Placement Drive Tracker](https://placement-drive-tracker.onrender.com).
+
+> **First visit after a quiet period:** Render's free web service may go to sleep when unused. Waking it can take **20–40 seconds**. Please wait for the page to load; this delay is expected and doesn't mean the app is broken.
+
+## Quick walkthrough
+
+1. Choose **Create account** and enter a name, email, graduation batch, CGPA, and password. Use sample values such as batch `2027` and CGPA `7.0` to explore eligibility.
+2. In **Drives for you**, compare eligible and ineligible drives, deadlines, roles, and package details.
+3. Select **Add a company** to track a job. Open its card to move it through resume, assessment, technical, HR, and offer stages, and add a short progress note.
+4. Review **Application analytics** for application totals, response rate, stage funnel, and average entered CTC. Use the dashboard assistant to ask about listed drives or request tracker changes; it asks for confirmation before changing data.
+5. To try the browser extension, follow [Chrome extension setup](#chrome-extension).
+
+Placement-admin controls are intentionally limited to accounts allowlisted by the service owner; creating a student account does not grant admin access.
 
 ## Stack
 
@@ -63,17 +79,29 @@ The included `render.yaml` Blueprint deploys the Dockerized app and a managed Po
 3. Review the two free resources (web service and PostgreSQL database), then apply the Blueprint.
 4. Open the `onrender.com` URL shown for the web service after its first deploy completes.
 
-This is a demo configuration, not production hosting. The free web service sleeps after inactivity and can take about a minute to wake. Free PostgreSQL is limited to 1 GB and expires after 30 days. This demo disables Redis and email reminders: free Render services cannot send SMTP traffic on port 587, and reminder jobs need a continuously running worker. Use the Docker Compose setup or upgrade to paid persistent services to enable reminders.
+This is a demo configuration, not production hosting. The free web service sleeps after inactivity; its first request can take **20–40 seconds** while it wakes. Free PostgreSQL is limited to 1 GB and expires after 30 days. This demo disables Redis and email reminders: free Render services cannot send SMTP traffic on port 587, and reminder jobs need a continuously running worker. Use the Docker Compose setup or upgrade to paid persistent services to enable reminders.
 
 To enable a placement-cell admin, set `ADMIN_EMAILS` in the Render service environment to the comma-separated email addresses of existing accounts.
 
-## Analytics, placement admin, and Chrome extension
+## Analytics and placement admin
 
 - Students can review response rate, stage funnel, and average entered CTC in their dashboard. CTC values are optional and stored in LPA.
 - Add the email of an existing account you control to Render's `ADMIN_EMAILS` environment variable to grant it admin access. Create the account before adding its email; new signups cannot claim an allowlisted address. Admins can post, close, and reopen placement drives; new-drive alerts are stored for signed-in accounts and appear in their dashboard. Do not configure this value with a student-controlled email address.
 - Signed-in users can change their login email or password from **Edit profile → Change login details** after confirming their current password. Admin email changes only work when the new email is already in Render's `ADMIN_EMAILS` allowlist.
-- To install the extension in Chrome, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the repository's `extension/` folder. Sign in once with your existing Trackr account. After updating the extension files, click **Reload** for Trackr Job Saver on `chrome://extensions` and refresh any open job tabs. The extension watches LinkedIn pages for a successful Easy Apply confirmation and saves the job to that signed-in account; it does not read LinkedIn credentials, submit applications, or claim success when LinkedIn hasn't confirmed it. Confirmed imports appear in a separate **LinkedIn applications** section, with a sync status near the top of the dashboard that refreshes while the dashboard is open. When saving from the extension, choose **Applied via** (LinkedIn, Naukri, Indeed, Wellfound, company website, referral, campus placement, or Custom); the selected source is stored and shown on the application card. The detector depends on LinkedIn's page content and may need updates if LinkedIn changes its UI. On other job pages, **Save detected job now** remains a manual option.
-- The extension currently connects to `https://placement-drive-tracker.onrender.com`; update the API origin in `extension/background.js` and the app host permission in `extension/manifest.json` if your Render service uses a different domain.
+
+## Chrome extension
+
+The extension is an optional Chrome demo for saving jobs to the signed-in Trackr account.
+
+1. In Chrome, open `chrome://extensions` and enable **Developer mode**.
+2. Choose **Load unpacked** and select this repository's `extension/` folder.
+3. Open the **Trackr Job Saver** popup and sign in with the same account used on the website. After updating extension files, click **Reload** on `chrome://extensions` and refresh any open job tabs.
+4. Before saving, choose **Applied via**: LinkedIn, Naukri, Indeed, Wellfound, Company website, Referral, Campus placement, or **Custom**. For Custom, enter the source name. The chosen value is saved and shown on the application card.
+5. On LinkedIn, a successful **Easy Apply** confirmation is automatically tracked while the extension is signed in. The website dashboard refreshes its application list while open; the LinkedIn status and separate section show the imported job.
+
+The extension does not read LinkedIn credentials or submit applications. Auto-tracking depends on LinkedIn showing a successful Easy Apply confirmation, and LinkedIn may change its page UI. If a job was already applied to or the confirmation wasn't detected, open its listing and save it from the popup instead. **Read current job page** autofill supports LinkedIn and Wellfound; for other job boards, enter the company and role in the popup form and choose the matching **Applied via** value.
+
+The extension currently connects to `https://placement-drive-tracker.onrender.com`; update the API origin in `extension/background.js` and the app host permission in `extension/manifest.json` if the service uses a different domain.
 
 ## Run a local preview without Docker
 
