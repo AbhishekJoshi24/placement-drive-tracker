@@ -229,12 +229,22 @@ class UpdateApplicationAction(BaseModel):
         return self
 
 
+class DeleteApplicationAction(BaseModel):
+    type: Literal["delete_application"]
+    application_id: int = Field(ge=1)
+
+
 ChatAction = Annotated[
-    Union[ListDrivesAction, AddApplicationAction, UpdateApplicationAction],
+    Union[
+        ListDrivesAction,
+        AddApplicationAction,
+        UpdateApplicationAction,
+        DeleteApplicationAction,
+    ],
     Field(discriminator="type"),
 ]
 ChatTrackerAction = Annotated[
-    Union[AddApplicationAction, UpdateApplicationAction],
+    Union[AddApplicationAction, UpdateApplicationAction, DeleteApplicationAction],
     Field(discriminator="type"),
 ]
 
@@ -251,4 +261,4 @@ class ChatActionRequest(BaseModel):
 
 class ChatActionResponse(BaseModel):
     message: str
-    application: CompanyApplicationResponse
+    application: CompanyApplicationResponse | None = None

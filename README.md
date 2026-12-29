@@ -92,7 +92,7 @@ Open [http://localhost:8000](http://localhost:8000); the migration seeds the sam
 - `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile.
 - `GET /api/me/login-history` — view the latest 25 successful sign-ins for the authenticated account. Login history stores timestamps only, never passwords.
 - `GET /api/applications`, `POST /api/applications`, `PATCH /api/applications/{application_id}` — list, add, and update the signed-in student's private company application tracker.
-- `POST /api/chat`, `POST /api/chat/actions` — ask the assistant about current placement drives, propose a tracker update, and explicitly confirm a proposed write.
+- `POST /api/chat`, `POST /api/chat/actions` — ask the assistant about current placement drives and propose add, edit, or delete actions; tracker changes require explicit confirmation.
 - `GET /api/drives` — list active drives with profile-specific eligibility and deadline details.
 - `POST /api/drives/{drive_id}/reminders` — queue an immediate schedule-confirmation email and a follow-up reminder for the day before the deadline.
 - `GET /api/health` — check PostgreSQL and Redis connectivity.

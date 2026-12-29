@@ -253,7 +253,7 @@ function appendPendingChatAction(action) {
   const summary = document.createElement("p");
   if (action.type === "add_application") {
     summary.textContent = `Add ${action.company}${action.role ? ` · ${action.role}` : ""} to your tracker?`;
-  } else {
+  } else if (action.type === "update_application") {
     const application = applications.find((item) => item.id === action.application_id);
     const company = application?.company || "this application";
     const updates = [
@@ -261,13 +261,20 @@ function appendPendingChatAction(action) {
       action.note ? `note: ${action.note}` : "",
     ].filter(Boolean).join(" · ");
     summary.textContent = `Update ${company} (${updates})?`;
+  } else {
+    const application = applications.find((item) => item.id === action.application_id);
+    summary.textContent = `Delete ${application?.company || "this application"} from your tracker? This cannot be undone.`;
   }
   const buttons = document.createElement("div");
   buttons.className = "chat-action-buttons";
   const confirm = document.createElement("button");
   confirm.type = "button";
-  confirm.className = "chat-action-confirm";
-  confirm.textContent = "Confirm and save";
+  confirm.className = action.type === "delete_application"
+    ? "chat-action-confirm danger"
+    : "chat-action-confirm";
+  confirm.textContent = action.type === "delete_application"
+    ? "Delete company"
+    : "Confirm and save";
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "chat-action-cancel";
@@ -280,15 +287,21 @@ function appendPendingChatAction(action) {
         method: "POST",
         body: JSON.stringify({ action }),
       });
-      const savedIndex = applications.findIndex(
-        (application) => application.id === result.application.id,
-      );
-      if (savedIndex < 0) {
-        applications = [...applications, result.application];
-      } else {
-        applications = applications.map((application) =>
-          application.id === result.application.id ? result.application : application,
+      if (action.type === "delete_application") {
+        applications = applications.filter(
+          (application) => application.id !== action.application_id,
         );
+      } else {
+        const savedIndex = applications.findIndex(
+          (application) => application.id === result.application.id,
+        );
+        if (savedIndex < 0) {
+          applications = [...applications, result.application];
+        } else {
+          applications = applications.map((application) =>
+            application.id === result.application.id ? result.application : application,
+          );
+        }
       }
       renderApplications();
       chatHistory.push(

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from app.chatbot import build_gemini_request, generate_gemini_reply
 from app.config import settings
-from app.schemas import AddApplicationAction, ChatMessage
+from app.schemas import AddApplicationAction, ChatMessage, DeleteApplicationAction
 
 
 class ChatbotTests(unittest.TestCase):
@@ -98,4 +98,37 @@ class ChatbotTests(unittest.TestCase):
                 company="Acme Robotics",
                 role="Engineer",
             ),
+        )
+
+    def test_gemini_delete_function_call_is_parsed_as_a_confirmation_proposal(self) -> None:
+        response = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "functionCall": {
+                                    "name": "delete_application",
+                                    "args": {"application_id": 17},
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+        with (
+            patch.object(settings, "gemini_api_key", "server-only-key"),
+            patch(
+                "app.chatbot.urlopen",
+                return_value=BytesIO(json.dumps(response).encode("utf-8")),
+            ),
+        ):
+            result = generate_gemini_reply(
+                [ChatMessage(role="user", content="Delete Acme")], {}
+            )
+
+        self.assertEqual(
+            result.action,
+            DeleteApplicationAction(type="delete_application", application_id=17),
         )

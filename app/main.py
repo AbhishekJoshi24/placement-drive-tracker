@@ -33,6 +33,7 @@ from app.schemas import (
     ChatActionResponse,
     ChatRequest,
     ChatResponse,
+    DeleteApplicationAction,
     DriveResponse,
     ListDrivesAction,
     LoginRequest,
@@ -208,6 +209,24 @@ def update_application(
     return application
 
 
+def delete_application(
+    application_id: int, user: User, db: Session
+) -> str:
+    application = db.scalar(
+        select(CompanyApplication).where(
+            CompanyApplication.id == application_id,
+            CompanyApplication.user_id == user.id,
+        )
+    )
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+
+    company = application.company
+    db.delete(application)
+    db.commit()
+    return company
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
@@ -267,7 +286,7 @@ def chat(
             message=result.message or "Here are the active placement drives.",
             drives=list_drives(user, db),
         )
-    if isinstance(action, UpdateApplicationAction):
+    if isinstance(action, (UpdateApplicationAction, DeleteApplicationAction)):
         owned_application = db.scalar(
             select(CompanyApplication.id).where(
                 CompanyApplication.id == action.application_id,
@@ -283,6 +302,14 @@ def chat(
         return ChatResponse(message=message, pending_action=action)
     if isinstance(action, UpdateApplicationAction):
         message = result.message or "I can update that application in your tracker."
+        return ChatResponse(message=message, pending_action=action)
+    if isinstance(action, DeleteApplicationAction):
+        application = db.get(CompanyApplication, action.application_id)
+        message = result.message or (
+            f"I can remove {application.company} from your tracker."
+            if application is not None
+            else "I can remove that application from your tracker."
+        )
         return ChatResponse(message=message, pending_action=action)
     return ChatResponse(message=result.message)
 
@@ -301,7 +328,11 @@ def confirm_chat_action(
             db,
         )
         message = f"{application.company} was added to your tracker."
-    else:
+        return ChatActionResponse(
+            message=message,
+            application=CompanyApplicationResponse.model_validate(application),
+        )
+    if isinstance(action, UpdateApplicationAction):
         updates = {}
         if action.current_stage is not None:
             updates["current_stage"] = action.current_stage
@@ -314,10 +345,13 @@ def confirm_chat_action(
             db,
         )
         message = f"{application.company}'s tracker update was saved."
-    return ChatActionResponse(
-        message=message,
-        application=CompanyApplicationResponse.model_validate(application),
-    )
+        return ChatActionResponse(
+            message=message,
+            application=CompanyApplicationResponse.model_validate(application),
+        )
+
+    company = delete_application(action.application_id, user, db)
+    return ChatActionResponse(message=f"{company} was removed from your tracker.")
 
 
 @app.get("/api/drives", response_model=list[DriveResponse])

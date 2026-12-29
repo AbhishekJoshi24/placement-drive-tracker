@@ -221,6 +221,7 @@ button { cursor: pointer; }
 .chat-action-buttons { display: flex; gap: 7px; }
 .chat-action-buttons button { border: 0; border-radius: 6px; padding: 7px 10px; font-size: 9px; font-weight: 600; }
 .chat-action-confirm { background: var(--green); color: #fff; }
+.chat-action-confirm.danger { background: #a63131; }
 .chat-action-cancel { background: var(--surface-soft); color: var(--ink); }
 .chat-form { display: flex; gap: 8px; padding: 11px 12px 8px; border-top: 1px solid var(--line); }
 .chat-form input { min-width: 0; flex: 1; height: 38px; outline: 0; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: var(--surface); color: var(--ink); font-size: 10px; }

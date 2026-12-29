@@ -17,6 +17,7 @@ from app.schemas import (
     ChatRequest,
     CompanyApplicationCreate,
     CompanyApplicationUpdate,
+    DeleteApplicationAction,
     ListDrivesAction,
     LoginRequest,
     ProfileUpdate,
@@ -304,6 +305,75 @@ class ApiTests(unittest.TestCase):
                 ChatActionRequest(action=action), other_user, self.db
             )
         self.assertEqual(caught.exception.status_code, 404)
+
+    def test_chat_deletion_waits_for_confirmation(self) -> None:
+        user = self.create_student()
+        application = main.create_application(
+            CompanyApplicationCreate(company="saas", role="Gen ai"), user, self.db
+        )
+        action = DeleteApplicationAction(
+            type="delete_application", application_id=application.id
+        )
+        request = ChatRequest(
+            messages=[
+                ChatMessage(role="user", content="Delete saas from my tracker")
+            ]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            return_value=GeminiReply("I can remove saas.", action),
+        ):
+            reply = main.chat(request, user, self.db)
+
+        self.assertEqual(reply.pending_action, action)
+        self.assertEqual(main.list_applications(user, self.db), [application])
+
+        deleted = main.confirm_chat_action(
+            ChatActionRequest(action=action), user, self.db
+        )
+        self.assertIsNone(deleted.application)
+        self.assertEqual(deleted.message, "saas was removed from your tracker.")
+        self.assertEqual(main.list_applications(user, self.db), [])
+
+    def test_chat_cannot_delete_another_users_application(self) -> None:
+        owner = self.create_student()
+        application = main.create_application(
+            CompanyApplicationCreate(company="Private Co"), owner, self.db
+        )
+        other_user = User(
+            email="other@example.com",
+            full_name="Other Student",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(other_user)
+        self.db.commit()
+        action = DeleteApplicationAction(
+            type="delete_application", application_id=application.id
+        )
+        request = ChatRequest(
+            messages=[
+                ChatMessage(role="user", content="Delete that application")
+            ]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            return_value=GeminiReply("I can remove that application.", action),
+        ):
+            reply = main.chat(request, other_user, self.db)
+
+        self.assertIsNone(reply.pending_action)
+        with self.assertRaises(HTTPException) as caught:
+            main.confirm_chat_action(
+                ChatActionRequest(action=action), other_user, self.db
+            )
+        self.assertEqual(caught.exception.status_code, 404)
+        self.assertEqual(main.list_applications(owner, self.db), [application])
 
     def test_reminder_requires_email_configuration(self) -> None:
         user = self.create_student()
