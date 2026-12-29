@@ -23,9 +23,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=7">
+    <link rel="stylesheet" href="/static/style.css?v=8">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/gsap.min.js" defer></script>
-    <script src="/static/app.js?v=4" defer></script>
+    <script src="/static/app.js?v=5" defer></script>
   </head>
   <body>
     <div class="shell">
@@ -138,6 +138,23 @@
         </section>
 
         <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        <button id="chatbot-toggle" class="chatbot-toggle" type="button" aria-controls="chatbot-panel" aria-expanded="false" hidden>
+          <span aria-hidden="true">✦</span> Ask Trackr
+        </button>
+        <section id="chatbot-panel" class="chatbot-panel" aria-label="Trackr AI assistant" hidden>
+          <header class="chatbot-header">
+            <div><span class="chatbot-mark" aria-hidden="true">✦</span><span><strong>Trackr assistant</strong><small>Drives, tracker updates, questions</small></span></div>
+            <button id="chatbot-close" class="chatbot-close" type="button" aria-label="Close assistant">×</button>
+          </header>
+          <div id="chat-messages" class="chat-messages" aria-live="polite" aria-relevant="additions text">
+            <div class="chat-message assistant">Hi! Ask me to list placement drives, add a company to your tracker, update an application, or answer a placement question.</div>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" name="message" maxlength="1200" autocomplete="off" placeholder="Ask about drives or your tracker…" aria-label="Message Trackr assistant" required>
+            <button id="chat-send" type="submit" aria-label="Send message">↑</button>
+          </form>
+          <p class="chatbot-footnote">Tracker changes ask for your confirmation before saving.</p>
+        </section>
       </main>
     </div>
     <dialog id="profile-dialog">

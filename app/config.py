@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     mail_from: str = "Placement Drive Tracker <noreply@example.com>"
+    gemini_api_key: str = Field(default="", repr=False)
+    gemini_model: str = "gemini-2.5-flash"
 
     @field_validator("database_url", mode="before")
     @classmethod

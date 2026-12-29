@@ -10,6 +10,7 @@ Signed-in students can also add their own company applications and track resume,
 - PostgreSQL for student profiles, drive criteria, and scheduled reminder records
 - Redis for short-lived eligibility-result caching and the reminder queue
 - RQ worker for reminder confirmation and deadline emails
+- Gemini-powered placement assistant with confirmed, user-scoped tracker actions
 - Responsive HTML/CSS/JavaScript frontend
 - Docker Compose for local services
 
@@ -91,6 +92,7 @@ Open [http://localhost:8000](http://localhost:8000); the migration seeds the sam
 - `GET /api/me`, `PATCH /api/me` — view or update the authenticated student's profile.
 - `GET /api/me/login-history` — view the latest 25 successful sign-ins for the authenticated account. Login history stores timestamps only, never passwords.
 - `GET /api/applications`, `POST /api/applications`, `PATCH /api/applications/{application_id}` — list, add, and update the signed-in student's private company application tracker.
+- `POST /api/chat`, `POST /api/chat/actions` — ask the assistant about current placement drives, propose a tracker update, and explicitly confirm a proposed write.
 - `GET /api/drives` — list active drives with profile-specific eligibility and deadline details.
 - `POST /api/drives/{drive_id}/reminders` — queue an immediate schedule-confirmation email and a follow-up reminder for the day before the deadline.
 - `GET /api/health` — check PostgreSQL and Redis connectivity.
@@ -114,6 +116,10 @@ Docker Compose reads settings from `.env`. Start with `.env.example`; keep real 
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS` | Email server and transport settings. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional SMTP login; use a provider-specific app password where required. |
 | `MAIL_FROM` | Sender name and address displayed in email. |
+| `GEMINI_API_KEY` | Server-side Google Gemini key required for the assistant. Configure it as a secret in Render; never commit it. |
+| `GEMINI_MODEL` | Gemini model name; defaults to `gemini-2.5-flash`. |
+
+The assistant answers from the app's current placement-drive list and the signed-in user's tracker; it does not search external job boards. Chat messages and the minimum relevant drive/tracker context are sent to Google Gemini to produce a response. Passwords, account emails, and profile identifiers are not sent; chat transcripts are not stored. Tracker changes are only saved after the user confirms them in the chat.
 
 ## Production notes
 

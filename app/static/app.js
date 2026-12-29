@@ -6,6 +6,12 @@ const dashboardContent = document.querySelector("#dashboard-content");
 const authForm = document.querySelector("#auth-form");
 const authError = document.querySelector("#auth-error");
 const authStatus = document.querySelector("#auth-status");
+const chatbotToggle = document.querySelector("#chatbot-toggle");
+const chatbotPanel = document.querySelector("#chatbot-panel");
+const chatMessagesElement = document.querySelector("#chat-messages");
+const chatForm = document.querySelector("#chat-form");
+const chatInput = document.querySelector("#chat-input");
+const chatSend = document.querySelector("#chat-send");
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const tokenKey = "trackr-access-token";
 const heroWord = document.querySelector("#hero-word");
@@ -20,6 +26,8 @@ let activeFilter = "all";
 let heroWordIndex = 0;
 let heroWordInterval;
 let heroWordTimeout;
+const chatGreeting = "Hi! Ask me to list placement drives, add a company to your tracker, update an application, or answer a placement question.";
+let chatHistory = [{ role: "assistant", content: chatGreeting }];
 const applicationStages = [
   "Resume submitted",
   "Resume shortlisted",
@@ -209,6 +217,161 @@ async function api(path, options = {}) {
   return body;
 }
 
+function appendChatMessage(role, message) {
+  const bubble = document.createElement("div");
+  bubble.className = `chat-message ${role}`;
+  bubble.textContent = message;
+  chatMessagesElement.append(bubble);
+  chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+  return bubble;
+}
+
+function appendChatDrives(drives) {
+  if (!drives.length) {
+    appendChatMessage("assistant", "There are no active placement drives in the list right now.");
+    return;
+  }
+  const list = document.createElement("ul");
+  list.className = "chat-drive-list";
+  drives.forEach((drive) => {
+    const item = document.createElement("li");
+    const company = document.createElement("strong");
+    company.textContent = `${drive.company} · ${drive.role}`;
+    const details = document.createElement("span");
+    const deadline = new Date(`${drive.deadline}T00:00:00`).toLocaleDateString();
+    details.textContent = `${deadline} · ${drive.eligible ? "Eligible" : "Check eligibility"}`;
+    item.append(company, details);
+    list.append(item);
+  });
+  chatMessagesElement.append(list);
+  chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+}
+
+function appendPendingChatAction(action) {
+  const card = document.createElement("div");
+  card.className = "chat-action-card";
+  const summary = document.createElement("p");
+  if (action.type === "add_application") {
+    summary.textContent = `Add ${action.company}${action.role ? ` · ${action.role}` : ""} to your tracker?`;
+  } else {
+    const application = applications.find((item) => item.id === action.application_id);
+    const company = application?.company || "this application";
+    const updates = [
+      action.current_stage ? `stage: ${action.current_stage}` : "",
+      action.note ? `note: ${action.note}` : "",
+    ].filter(Boolean).join(" · ");
+    summary.textContent = `Update ${company} (${updates})?`;
+  }
+  const buttons = document.createElement("div");
+  buttons.className = "chat-action-buttons";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "chat-action-confirm";
+  confirm.textContent = "Confirm and save";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "chat-action-cancel";
+  cancel.textContent = "Cancel";
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = true;
+    cancel.disabled = true;
+    try {
+      const result = await api("/api/chat/actions", {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+      const savedIndex = applications.findIndex(
+        (application) => application.id === result.application.id,
+      );
+      if (savedIndex < 0) {
+        applications = [...applications, result.application];
+      } else {
+        applications = applications.map((application) =>
+          application.id === result.application.id ? result.application : application,
+        );
+      }
+      renderApplications();
+      chatHistory.push(
+        { role: "user", content: "I confirmed the proposed tracker change." },
+        { role: "assistant", content: result.message },
+      );
+      card.remove();
+      appendChatMessage("assistant", result.message);
+    } catch (error) {
+      if (sessionStorage.getItem(tokenKey)) {
+        appendChatMessage("assistant", `${error.message} Check your tracker before retrying.`);
+      }
+      confirm.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  cancel.addEventListener("click", () => {
+    chatHistory.push(
+      { role: "user", content: "I cancelled the proposed tracker change." },
+      { role: "assistant", content: "Cancelled. No tracker change was made." },
+    );
+    card.remove();
+    appendChatMessage("assistant", "Cancelled. No tracker change was made.");
+  });
+  buttons.append(confirm, cancel);
+  card.append(summary, buttons);
+  chatMessagesElement.append(card);
+  chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+}
+
+chatForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const content = chatInput.value.trim();
+  if (!content) return;
+
+  chatHistory.push({ role: "user", content });
+  appendChatMessage("user", content);
+  chatInput.value = "";
+  chatSend.disabled = true;
+  const pending = appendChatMessage("assistant", "Thinking…");
+  pending.classList.add("pending");
+  try {
+    const messages = chatHistory.slice(-12);
+    if (messages[0]?.role !== "user") messages.shift();
+    const result = await api("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ messages }),
+    });
+    pending.remove();
+    chatHistory.push({ role: "assistant", content: result.message });
+    appendChatMessage("assistant", result.message);
+    if (result.drives.length) appendChatDrives(result.drives);
+    if (result.pending_action) appendPendingChatAction(result.pending_action);
+  } catch (error) {
+    pending.remove();
+    if (sessionStorage.getItem(tokenKey)) {
+      chatHistory.push({ role: "assistant", content: error.message });
+      appendChatMessage("assistant", error.message);
+    }
+  } finally {
+    chatSend.disabled = false;
+    chatInput.focus();
+  }
+});
+
+chatbotToggle.addEventListener("click", () => {
+  chatbotPanel.hidden = !chatbotPanel.hidden;
+  chatbotToggle.setAttribute("aria-expanded", String(!chatbotPanel.hidden));
+  if (!chatbotPanel.hidden) chatInput.focus();
+});
+
+document.querySelector("#chatbot-close").addEventListener("click", () => {
+  chatbotPanel.hidden = true;
+  chatbotToggle.setAttribute("aria-expanded", "false");
+  chatbotToggle.focus();
+});
+
+function resetChat() {
+  chatHistory = [{ role: "assistant", content: chatGreeting }];
+  chatMessagesElement.replaceChildren();
+  appendChatMessage("assistant", chatGreeting);
+}
+
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   authError.textContent = "";
@@ -248,6 +411,9 @@ authForm.addEventListener("submit", async (event) => {
 
 async function showDashboard() {
   stopHeroWordRotation();
+  chatbotToggle.hidden = true;
+  chatbotPanel.hidden = true;
+  chatbotToggle.setAttribute("aria-expanded", "false");
   document.body.classList.remove("auth-visible");
   authView.hidden = true;
   dashboardView.hidden = false;
@@ -268,6 +434,7 @@ async function showDashboard() {
       api("/api/applications"),
     ]);
     document.querySelector("#logout-button").hidden = false;
+    chatbotToggle.hidden = false;
     dashboardLoading.hidden = true;
     dashboardContent.hidden = false;
     renderDashboard();
@@ -295,6 +462,10 @@ function showAuth() {
   dashboardContent.hidden = true;
   authView.hidden = false;
   document.querySelector("#logout-button").hidden = true;
+  chatbotPanel.hidden = true;
+  chatbotToggle.hidden = true;
+  chatbotToggle.setAttribute("aria-expanded", "false");
+  resetChat();
 }
 
 function renderDashboard() {

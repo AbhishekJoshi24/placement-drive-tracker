@@ -1,7 +1,14 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 ApplicationStage = Literal[
@@ -150,3 +157,98 @@ class LoginHistoryResponse(BaseModel):
     logged_in_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1200)
+
+    @field_validator("content")
+    @classmethod
+    def normalize_content(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Chat message must not be blank.")
+        return normalized
+
+
+class ChatRequest(BaseModel):
+    messages: list[ChatMessage] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def end_with_user_message(self) -> "ChatRequest":
+        if self.messages[-1].role != "user":
+            raise ValueError("The latest chat message must be from the user.")
+        return self
+
+
+class ListDrivesAction(BaseModel):
+    type: Literal["list_drives"]
+
+
+class AddApplicationAction(BaseModel):
+    type: Literal["add_application"]
+    company: str = Field(min_length=1, max_length=120)
+    role: str | None = Field(default=None, max_length=160)
+
+    @field_validator("company")
+    @classmethod
+    def normalize_company(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Company name must not be blank.")
+        return normalized
+
+    @field_validator("role")
+    @classmethod
+    def normalize_role(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class UpdateApplicationAction(BaseModel):
+    type: Literal["update_application"]
+    application_id: int = Field(ge=1)
+    current_stage: ApplicationStage | None = None
+    note: str | None = Field(default=None, max_length=240)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @model_validator(mode="after")
+    def require_an_update(self) -> "UpdateApplicationAction":
+        if self.current_stage is None and self.note is None:
+            raise ValueError("A stage or note update is required.")
+        return self
+
+
+ChatAction = Annotated[
+    Union[ListDrivesAction, AddApplicationAction, UpdateApplicationAction],
+    Field(discriminator="type"),
+]
+ChatTrackerAction = Annotated[
+    Union[AddApplicationAction, UpdateApplicationAction],
+    Field(discriminator="type"),
+]
+
+
+class ChatResponse(BaseModel):
+    message: str = Field(max_length=1200)
+    pending_action: ChatTrackerAction | None = None
+    drives: list[DriveResponse] = Field(default_factory=list)
+
+
+class ChatActionRequest(BaseModel):
+    action: ChatTrackerAction
+
+
+class ChatActionResponse(BaseModel):
+    message: str
+    application: CompanyApplicationResponse

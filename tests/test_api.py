@@ -7,14 +7,21 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app import main
+from app.chatbot import GeminiNotConfiguredError, GeminiReply
 from app.database import Base
 from app.models import CompanyApplication, Drive, LoginEvent, User
 from app.schemas import (
+    AddApplicationAction,
+    ChatActionRequest,
+    ChatMessage,
+    ChatRequest,
     CompanyApplicationCreate,
     CompanyApplicationUpdate,
+    ListDrivesAction,
     LoginRequest,
     ProfileUpdate,
     RegisterRequest,
+    UpdateApplicationAction,
 )
 
 
@@ -183,6 +190,119 @@ class ApiTests(unittest.TestCase):
                 self.db,
             )
 
+        self.assertEqual(caught.exception.status_code, 404)
+
+    def test_chat_addition_waits_for_confirmation_and_uses_private_data(self) -> None:
+        user = self.create_student()
+        proposed_action = AddApplicationAction(
+            type="add_application", company="Acme Robotics", role="Engineer"
+        )
+        request = ChatRequest(
+            messages=[ChatMessage(role="user", content="Add Acme Robotics")]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            return_value=GeminiReply("I can add Acme Robotics.", proposed_action),
+        ) as assistant:
+            reply = main.chat(request, user, self.db)
+
+        self.assertEqual(reply.pending_action, proposed_action)
+        self.assertEqual(main.list_applications(user, self.db), [])
+        context = assistant.call_args.args[1]
+        self.assertNotIn(user.email, repr(context))
+        self.assertNotIn(user.full_name, repr(context))
+
+        saved = main.confirm_chat_action(
+            ChatActionRequest(action=reply.pending_action), user, self.db
+        )
+        self.assertEqual(saved.application.company, "Acme Robotics")
+        self.assertEqual(saved.application.current_stage, "Resume submitted")
+
+    def test_chat_lists_database_drives(self) -> None:
+        user = self.create_student()
+        self.db.add(
+            Drive(
+                company="Example Drive",
+                role="Engineer",
+                description="A current placement role.",
+                min_cgpa=7.0,
+                eligible_batches=[2027],
+                deadline=date(2027, 3, 1),
+                package_lpa=8.0,
+                active=True,
+            )
+        )
+        self.db.commit()
+        request = ChatRequest(
+            messages=[ChatMessage(role="user", content="List the current jobs")]
+        )
+
+        with (
+            patch.object(
+                main,
+                "generate_gemini_reply",
+                return_value=GeminiReply("", ListDrivesAction(type="list_drives")),
+            ),
+            patch.object(main.settings, "redis_enabled", False),
+        ):
+            reply = main.chat(request, user, self.db)
+
+        self.assertEqual([drive.company for drive in reply.drives], ["Example Drive"])
+
+    def test_chat_reports_missing_gemini_configuration(self) -> None:
+        user = self.create_student()
+        request = ChatRequest(
+            messages=[ChatMessage(role="user", content="Can you help me?")]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            side_effect=GeminiNotConfiguredError,
+        ), self.assertRaises(HTTPException) as caught:
+            main.chat(request, user, self.db)
+
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("GEMINI_API_KEY", caught.exception.detail)
+
+    def test_chat_cannot_propose_updates_to_another_users_tracker(self) -> None:
+        owner = self.create_student()
+        application = main.create_application(
+            CompanyApplicationCreate(company="Private Co"), owner, self.db
+        )
+        other_user = User(
+            email="other@example.com",
+            full_name="Other Student",
+            batch=2027,
+            cgpa=8.0,
+            password_hash="hashed",
+        )
+        self.db.add(other_user)
+        self.db.commit()
+        action = UpdateApplicationAction(
+            type="update_application",
+            application_id=application.id,
+            current_stage="Offer",
+        )
+        request = ChatRequest(
+            messages=[ChatMessage(role="user", content="Update the application")]
+        )
+
+        with patch.object(
+            main,
+            "generate_gemini_reply",
+            return_value=GeminiReply("I can update this application.", action),
+        ):
+            reply = main.chat(request, other_user, self.db)
+
+        self.assertIsNone(reply.pending_action)
+        self.assertEqual(application.current_stage, "Resume submitted")
+        with self.assertRaises(HTTPException) as caught:
+            main.confirm_chat_action(
+                ChatActionRequest(action=action), other_user, self.db
+            )
         self.assertEqual(caught.exception.status_code, 404)
 
     def test_reminder_requires_email_configuration(self) -> None:

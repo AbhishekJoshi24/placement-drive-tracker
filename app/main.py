@@ -15,6 +15,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.chatbot import (
+    GeminiNotConfiguredError,
+    GeminiServiceError,
+    generate_gemini_reply,
+)
 from app.config import settings
 from app.database import get_db
 from app.eligibility import evaluate_eligibility
@@ -23,13 +28,20 @@ from app.schemas import (
     CompanyApplicationCreate,
     CompanyApplicationResponse,
     CompanyApplicationUpdate,
+    AddApplicationAction,
+    ChatActionRequest,
+    ChatActionResponse,
+    ChatRequest,
+    ChatResponse,
     DriveResponse,
+    ListDrivesAction,
     LoginRequest,
     LoginHistoryResponse,
     ProfileUpdate,
     RegisterRequest,
     ReminderResponse,
     TokenResponse,
+    UpdateApplicationAction,
     UserResponse,
 )
 from app.security import ALGORITHM, create_access_token, hash_password, verify_password
@@ -194,6 +206,118 @@ def update_application(
     db.commit()
     db.refresh(application)
     return application
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+def chat(
+    request: ChatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChatResponse:
+    drives = db.scalars(
+        select(Drive)
+        .where(Drive.active.is_(True))
+        .order_by(Drive.deadline, Drive.company)
+        .limit(30)
+    ).all()
+    applications = db.scalars(
+        select(CompanyApplication)
+        .where(CompanyApplication.user_id == user.id)
+        .order_by(CompanyApplication.updated_at.desc())
+        .limit(30)
+    ).all()
+    context = {
+        "active_drives": [
+            {
+                "id": drive.id,
+                "company": drive.company,
+                "role": drive.role,
+                "description": drive.description,
+                "deadline": drive.deadline.isoformat(),
+                "package_lpa": drive.package_lpa,
+            }
+            for drive in drives
+        ],
+        "my_tracker": [
+            {
+                "application_id": application.id,
+                "company": application.company,
+                "role": application.role,
+                "current_stage": application.current_stage,
+                "note": application.note,
+            }
+            for application in applications
+        ],
+    }
+    try:
+        result = generate_gemini_reply(request.messages, context)
+    except GeminiNotConfiguredError:
+        raise HTTPException(
+            status_code=503,
+            detail="The assistant is not configured. Set GEMINI_API_KEY on the server.",
+        ) from None
+    except GeminiServiceError:
+        raise HTTPException(
+            status_code=502, detail="The assistant could not answer right now."
+        ) from None
+
+    action = result.action
+    if isinstance(action, ListDrivesAction):
+        return ChatResponse(
+            message=result.message or "Here are the active placement drives.",
+            drives=list_drives(user, db),
+        )
+    if isinstance(action, UpdateApplicationAction):
+        owned_application = db.scalar(
+            select(CompanyApplication.id).where(
+                CompanyApplication.id == action.application_id,
+                CompanyApplication.user_id == user.id,
+            )
+        )
+        if owned_application is None:
+            return ChatResponse(
+                message="I couldn't find that company in your tracker. Please check its name and try again."
+            )
+    if isinstance(action, AddApplicationAction):
+        message = result.message or f"I can add {action.company} to your tracker."
+        return ChatResponse(message=message, pending_action=action)
+    if isinstance(action, UpdateApplicationAction):
+        message = result.message or "I can update that application in your tracker."
+        return ChatResponse(message=message, pending_action=action)
+    return ChatResponse(message=result.message)
+
+
+@app.post("/api/chat/actions", response_model=ChatActionResponse)
+def confirm_chat_action(
+    request: ChatActionRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ChatActionResponse:
+    action = request.action
+    if isinstance(action, AddApplicationAction):
+        application = create_application(
+            CompanyApplicationCreate(company=action.company, role=action.role),
+            user,
+            db,
+        )
+        message = f"{application.company} was added to your tracker."
+    else:
+        updates = {}
+        if action.current_stage is not None:
+            updates["current_stage"] = action.current_stage
+        if action.note is not None:
+            updates["note"] = action.note
+        application = update_application(
+            action.application_id,
+            CompanyApplicationUpdate(**updates),
+            user,
+            db,
+        )
+        message = f"{application.company}'s tracker update was saved."
+    return ChatActionResponse(
+        message=message,
+        application=CompanyApplicationResponse.model_validate(application),
+    )
 
 
 @app.get("/api/drives", response_model=list[DriveResponse])
