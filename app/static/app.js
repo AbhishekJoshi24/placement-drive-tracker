@@ -81,6 +81,81 @@ function stopHeroWordRotation() {
   heroWord.classList.remove("word-changing");
 }
 
+function makeAmbientCardsDraggable() {
+  const scene = document.querySelector(".ambient-scene");
+  const cards = [...document.querySelectorAll(".coding-ambience > *")].reverse();
+  const positions = new WeakMap();
+  let drag;
+
+  const interactiveTarget = (target) => target.closest(
+    "a, button, input, textarea, select, dialog, [contenteditable='true'], .auth-card, .stat-card, .application-card, .drive-card, .chatbot-panel",
+  );
+  const cardAt = (x, y) => cards.find((card) => {
+    if (getComputedStyle(card).display === "none") return false;
+    const bounds = card.getBoundingClientRect();
+    return bounds.width && bounds.height
+      && x >= bounds.left && x <= bounds.right
+      && y >= bounds.top && y <= bounds.bottom;
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
+    const target = event.target instanceof Element ? event.target : event.target.parentElement;
+    if (!target || interactiveTarget(target)) return;
+    const card = cardAt(event.clientX, event.clientY);
+    if (!card) return;
+
+    const bounds = card.getBoundingClientRect();
+    const offset = positions.get(card) ?? { x: 0, y: 0 };
+    drag = {
+      card,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startX: event.clientX,
+      startY: event.clientY,
+      offset,
+      bounds,
+    };
+    card.classList.add("is-dragging");
+    document.body.style.cursor = "grabbing";
+    event.preventDefault();
+  }, true);
+
+  document.addEventListener("pointermove", (event) => {
+    if (!drag) {
+      const target = event.target instanceof Element ? event.target : event.target.parentElement;
+      document.body.style.cursor = target && !interactiveTarget(target)
+        && cardAt(event.clientX, event.clientY) ? "grab" : "";
+      return;
+    }
+    if (drag.pointerId !== event.pointerId) return;
+    const sceneBounds = scene.getBoundingClientRect();
+    const nextX = drag.offset.x + event.clientX - drag.startX;
+    const nextY = drag.offset.y + event.clientY - drag.startY;
+    const minX = drag.offset.x + sceneBounds.left - drag.bounds.left;
+    const maxX = drag.offset.x + sceneBounds.right - drag.bounds.right;
+    const minY = drag.offset.y + sceneBounds.top - drag.bounds.top;
+    const maxY = drag.offset.y + sceneBounds.bottom - drag.bounds.bottom;
+    const x = Math.max(minX, Math.min(nextX, maxX));
+    const y = Math.max(minY, Math.min(nextY, maxY));
+
+    drag.card.style.translate = `${x}px ${y}px`;
+    positions.set(drag.card, { x, y });
+  });
+
+  const finishDrag = (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.card.classList.remove("is-dragging");
+    drag = undefined;
+    document.body.style.cursor = cardAt(event.clientX, event.clientY) ? "grab" : "";
+  };
+  document.addEventListener("pointerup", finishDrag);
+  document.addEventListener("pointercancel", finishDrag);
+  document.addEventListener("touchmove", (event) => {
+    if (drag?.pointerType === "touch") event.preventDefault();
+  }, { passive: false });
+}
+
 prefersReducedMotion.addEventListener("change", () => {
   if (prefersReducedMotion.matches) {
     stopHeroWordRotation();
@@ -428,6 +503,7 @@ async function showDashboard() {
   chatbotPanel.hidden = true;
   chatbotToggle.setAttribute("aria-expanded", "false");
   document.body.classList.remove("auth-visible");
+  document.body.classList.add("dashboard-visible");
   authView.hidden = true;
   dashboardView.hidden = false;
   dashboardLoading.hidden = false;
@@ -465,6 +541,7 @@ async function showDashboard() {
 }
 
 function showAuth() {
+  document.body.classList.remove("dashboard-visible");
   document.body.classList.add("auth-visible");
   startHeroWordRotation();
   currentUser = undefined;
@@ -772,3 +849,5 @@ function showToast(message) {
 if (sessionStorage.getItem(tokenKey)) {
   showDashboard();
 }
+
+makeAmbientCardsDraggable();
