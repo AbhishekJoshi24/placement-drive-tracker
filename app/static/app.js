@@ -912,6 +912,13 @@ function createApplicationCard(application) {
       : `${application.expected_ctc_lpa.toFixed(1)} LPA`,
   ].filter(Boolean).join(" · ");
   summary.append(company, role);
+  const appliedVia = getApplicationSource(application);
+  if (appliedVia) {
+    const source = document.createElement("span");
+    source.className = "application-source";
+    source.textContent = `Applied via ${appliedVia}`;
+    summary.append(source);
+  }
   const stage = document.createElement("span");
   stage.className = "application-stage";
   stage.textContent = application.current_stage;
@@ -977,6 +984,18 @@ function createApplicationCard(application) {
   panel.append(progress, form);
   card.append(toggle, panel);
   return card;
+}
+
+function getApplicationSource(application) {
+  if (typeof application.applied_via === "string" && application.applied_via.trim()) {
+    return application.applied_via.trim();
+  }
+  if (isLinkedInApplication(application)) return "LinkedIn";
+  if (typeof application.source_url === "string"
+      && /^https:\/\/(?:[a-z0-9-]+\.)*wellfound\.com\//i.test(application.source_url)) {
+    return "Wellfound";
+  }
+  return "";
 }
 
 async function saveApplicationProgress(event, applicationId, button) {

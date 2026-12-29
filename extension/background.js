@@ -113,6 +113,7 @@ async function handleLinkedInConfirmation(message, sender) {
       company,
       role,
       source_url: sourceUrl,
+      applied_via: "LinkedIn",
     },
   });
   return { duplicate: false, application };

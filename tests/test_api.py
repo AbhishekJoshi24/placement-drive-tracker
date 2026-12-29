@@ -221,7 +221,9 @@ class ApiTests(unittest.TestCase):
     def test_company_application_is_saved_and_progress_can_be_updated(self) -> None:
         user = self.create_student()
         request = CompanyApplicationCreate(
-            company="  Example Co  ", role="  Software Engineer  "
+            company="  Example Co  ",
+            role="  Software Engineer  ",
+            applied_via="  Naukri  ",
         )
 
         application = main.create_application(request, user, self.db)
@@ -236,6 +238,7 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(application.company, "Example Co")
         self.assertEqual(application.role, "Software Engineer")
+        self.assertEqual(application.applied_via, "Naukri")
         self.assertEqual(application.current_stage, "Technical round")
         self.assertEqual(application.note, "Interview scheduled")
         self.assertEqual(

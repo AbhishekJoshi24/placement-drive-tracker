@@ -1,6 +1,9 @@
 const loginForm = document.querySelector("#login-form");
 const jobView = document.querySelector("#job-view");
 const jobForm = document.querySelector("#job-form");
+const appliedViaSelect = document.querySelector("#applied-via");
+const customSourceField = document.querySelector("#custom-source-field");
+const customSourceInput = jobForm.elements.custom_source;
 const statusMessage = document.querySelector("#status");
 const readPageButton = document.querySelector("#read-page");
 const signedInAs = document.querySelector("#signed-in-as");
@@ -8,6 +11,20 @@ const signedInAs = document.querySelector("#signed-in-as");
 function showStatus(message, isError = false) {
   statusMessage.textContent = message;
   statusMessage.classList.toggle("error", isError);
+}
+
+function updateCustomSourceVisibility() {
+  const isCustom = appliedViaSelect.value === "Custom";
+  customSourceField.hidden = !isCustom;
+  customSourceInput.required = isCustom;
+  if (!isCustom) customSourceInput.value = "";
+}
+
+function getAppliedVia() {
+  if (appliedViaSelect.value !== "Custom") return appliedViaSelect.value;
+  const customSource = customSourceInput.value.trim();
+  if (!customSource) throw new Error("Enter a custom application source.");
+  return customSource;
 }
 
 async function request(operation, body) {
@@ -23,6 +40,9 @@ async function request(operation, body) {
   }
   return response.result;
 }
+
+appliedViaSelect.addEventListener("change", updateCustomSourceVisibility);
+updateCustomSourceVisibility();
 
 function showLogin() {
   loginForm.hidden = false;
@@ -155,6 +175,7 @@ document.querySelector("#quick-save").addEventListener("click", async (event) =>
       company: job.company,
       role: job.role,
       source_url: job.sourceUrl,
+      applied_via: getAppliedVia(),
     });
     showStatus("Application saved to your tracker.");
   } catch (error) {
@@ -178,8 +199,10 @@ jobForm.addEventListener("submit", async (event) => {
       role: formData.get("role"),
       expected_ctc_lpa: ctc ? Number(ctc) : null,
       source_url: jobForm.dataset.sourceUrl || undefined,
+      applied_via: getAppliedVia(),
     });
     jobForm.reset();
+    updateCustomSourceVisibility();
     delete jobForm.dataset.sourceUrl;
     showStatus("Application saved to your tracker.");
   } catch (error) {

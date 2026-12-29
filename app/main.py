@@ -290,6 +290,7 @@ def create_application(
         current_stage="Resume submitted",
         expected_ctc_lpa=request.expected_ctc_lpa,
         source_url=str(request.source_url) if request.source_url else None,
+        applied_via=request.applied_via,
     )
     db.add(application)
     db.flush()

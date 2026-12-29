@@ -251,6 +251,7 @@ class CompanyApplicationCreate(BaseModel):
     role: str | None = Field(default=None, max_length=160)
     expected_ctc_lpa: float | None = Field(default=None, gt=0, le=500)
     source_url: HttpUrl | None = None
+    applied_via: str | None = Field(default=None, max_length=80)
 
     @field_validator("company")
     @classmethod
@@ -263,6 +264,14 @@ class CompanyApplicationCreate(BaseModel):
     @field_validator("role")
     @classmethod
     def normalize_role(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    @field_validator("applied_via")
+    @classmethod
+    def normalize_applied_via(cls, value: str | None) -> str | None:
         if value is None:
             return None
         normalized = value.strip()
@@ -290,6 +299,7 @@ class CompanyApplicationResponse(BaseModel):
     note: str | None
     expected_ctc_lpa: float | None
     source_url: str | None
+    applied_via: str | None
     created_at: datetime
     updated_at: datetime
 

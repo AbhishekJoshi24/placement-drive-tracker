@@ -171,6 +171,7 @@ test("background sync deduplicates jobs and rejects non-LinkedIn senders", async
     JSON.parse(posts[0].options.body).source_url,
     "https://www.linkedin.com/jobs/view/123/",
   );
+  assert.equal(JSON.parse(posts[0].options.body).applied_via, "LinkedIn");
 
   const rejected = await send(confirmation, {
     id: "test-extension",

@@ -106,6 +106,7 @@ class CompanyApplication(Base):
     )
     expected_ctc_lpa: Mapped[float | None] = mapped_column(Float, nullable=True)
     source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    applied_via: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="applications")
     stage_events: Mapped[list["ApplicationStageEvent"]] = relationship(

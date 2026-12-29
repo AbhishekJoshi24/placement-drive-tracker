@@ -61,7 +61,8 @@ label {
   font-weight: 600;
 }
 
-input {
+input,
+select {
   min-width: 0;
   padding: 9px 10px;
   border: 1px solid #d5dfd9;

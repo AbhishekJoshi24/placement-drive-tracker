@@ -198,6 +198,7 @@ button { cursor: pointer; }
 .application-summary { min-width: 0; display: grid; gap: 4px; }
 .application-summary strong { overflow: hidden; font: 700 12px Manrope, sans-serif; text-overflow: ellipsis; white-space: nowrap; }
 .application-summary > span { overflow: hidden; color: var(--muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.application-summary > .application-source { width: fit-content; border-radius: 12px; padding: 3px 6px; background: var(--surface-soft); color: var(--green-dark); font-size: 8px; }
 .application-stage { border-radius: 20px; padding: 5px 8px; background: var(--green-pale); color: var(--green-dark); font-size: 8px; font-weight: 600; white-space: nowrap; }
 .application-arrow { color: var(--muted); transition: transform .2s; }
 .application-toggle[aria-expanded="true"] .application-arrow { transform: rotate(180deg); }
