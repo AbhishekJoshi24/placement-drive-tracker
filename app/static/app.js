@@ -35,6 +35,7 @@ let heroWordTimeout;
 let analyticsChart;
 let notifications = [];
 let knownNotificationIds = new Set();
+let knownLinkedInApplicationIds = new Set();
 let notificationsInterval;
 let adminDrives = [];
 const chatGreeting = "Hi! Ask me to list placement drives, add a company to your tracker, update an application, or answer a placement question.";
@@ -544,6 +545,9 @@ async function showDashboard() {
     ]);
     drives = driveResults;
     applications = applicationResults;
+    knownLinkedInApplicationIds = new Set(
+      applications.filter(isLinkedInApplication).map((application) => application.id)
+    );
     notifications = notificationResults;
     knownNotificationIds = new Set(notifications.map((item) => item.id));
     if (currentUser.role === "admin") {
@@ -568,6 +572,7 @@ async function showDashboard() {
     animateDashboardEntrance();
     notificationsInterval = window.setInterval(() => {
       loadNotifications(true).catch((error) => showToast(error.message));
+      loadApplications(true).catch((error) => showToast(error.message));
     }, 30000);
   } catch (error) {
     dashboardLoading.hidden = true;
@@ -819,12 +824,69 @@ async function loadNotifications(announceNew) {
   renderNotifications();
 }
 
+async function loadApplications(announceNew) {
+  const latest = await api("/api/applications");
+  const fresh = announceNew
+    ? latest.filter((application) =>
+      isLinkedInApplication(application)
+      && !knownLinkedInApplicationIds.has(application.id)
+    )
+    : [];
+  applications = latest;
+  knownLinkedInApplicationIds = new Set(
+    latest.filter(isLinkedInApplication).map((application) => application.id)
+  );
+  renderApplications();
+  if (fresh.length) {
+    const first = fresh[0];
+    showToast(`LinkedIn application synced: ${first.company} · ${first.role || "Role not specified"}`);
+    renderAnalytics(await api("/api/analytics"));
+  }
+}
+
+function isLinkedInApplication(application) {
+  return typeof application.source_url === "string"
+    && /^https:\/\/(?:[a-z0-9-]+\.)*linkedin\.com\//i.test(application.source_url);
+}
+
+function renderLinkedInSyncStatus(linkedInApplications) {
+  const count = linkedInApplications.length;
+  const newest = linkedInApplications[0];
+  const banner = document.querySelector("#linkedin-sync-banner");
+  banner.dataset.state = count ? "complete" : "waiting";
+  document.querySelector("#linkedin-sync-count").textContent =
+    `${count} synced`;
+  document.querySelector("#linkedin-sync-title").textContent =
+    count ? "LinkedIn fetch complete" : "No LinkedIn applications synced yet";
+  document.querySelector("#linkedin-sync-description").textContent = count
+    ? `${count} applied job${count === 1 ? "" : "s"} fetched and saved. Latest: ${newest.company} · ${newest.role || "Role not specified"}.`
+    : "Confirmed Easy Apply jobs will appear here after Trackr syncs them.";
+}
+
 function renderApplications() {
   const list = document.querySelector("#application-list");
   list.replaceChildren();
-  document.querySelector("#application-count").textContent = String(applications.length);
-  document.querySelector("#application-empty").hidden = applications.length > 0;
-  applications.forEach((application) => list.append(createApplicationCard(application)));
+  const manualApplications = applications.filter(
+    (application) => !isLinkedInApplication(application)
+  );
+  const linkedInApplications = applications.filter(isLinkedInApplication);
+  document.querySelector("#application-count").textContent =
+    String(manualApplications.length);
+  document.querySelector("#application-empty").hidden = manualApplications.length > 0;
+  manualApplications.forEach((application) =>
+    list.append(createApplicationCard(application))
+  );
+
+  const linkedInList = document.querySelector("#linkedin-application-list");
+  linkedInList.replaceChildren();
+  document.querySelector("#linkedin-application-count").textContent =
+    String(linkedInApplications.length);
+  document.querySelector("#linkedin-application-empty").hidden =
+    linkedInApplications.length > 0;
+  linkedInApplications.forEach((application) =>
+    linkedInList.append(createApplicationCard(application))
+  );
+  renderLinkedInSyncStatus(linkedInApplications);
 }
 
 function createApplicationCard(application) {

@@ -23,10 +23,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/style.css?v=11">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.13.0/gsap.min.js" defer></script>
-    <script src="/static/app.js?v=8" defer></script>
+    <script src="/static/app.js?v=9" defer></script>
   </head>
   <body>
     <div class="shell">
@@ -116,6 +116,15 @@
             <button class="primary-button" id="retry-dashboard" type="button">Try again <span>→</span></button>
           </section>
           <div id="dashboard-content" hidden>
+          <section id="linkedin-sync-banner" class="linkedin-sync-banner" data-state="waiting" aria-live="polite" aria-label="LinkedIn application import status">
+            <span class="linkedin-sync-mark" aria-hidden="true">in</span>
+            <div class="linkedin-sync-copy">
+              <span class="eyebrow">LINKEDIN IMPORT</span>
+              <strong id="linkedin-sync-title">No LinkedIn applications synced yet</strong>
+              <p id="linkedin-sync-description">Confirmed Easy Apply jobs will appear here after Trackr syncs them.</p>
+            </div>
+            <span id="linkedin-sync-count" class="count-pill">0 synced</span>
+          </section>
           <section class="welcome-row">
             <div><span class="eyebrow"><span class="eyebrow-dot"></span> YOUR PLACEMENT HQ</span><h1 id="welcome-title">Good morning.</h1><p>Here’s what’s moving in your placement journey.</p></div>
             <button class="profile-button" id="edit-profile">Edit profile <span>↗</span></button>
@@ -164,6 +173,12 @@
             <div class="section-heading"><div><span class="eyebrow">YOUR JOB SEARCH</span><h2>My applications <span class="count-pill" id="application-count">0</span></h2></div><button class="primary-button add-application-button" id="add-application" type="button">Add a company <span>＋</span></button></div>
             <div id="application-list" class="application-list"></div>
             <div id="application-empty" class="empty-state"><span>✳</span><h3>Your tracker starts here</h3><p>Add a company to keep your interview progress in one place.</p></div>
+          </section>
+          <section class="applications-section linkedin-applications-section" aria-labelledby="linkedin-applications-title">
+            <div class="section-heading"><div><span class="eyebrow">AUTO-IMPORTED</span><h2 id="linkedin-applications-title">LinkedIn applications <span class="count-pill" id="linkedin-application-count">0</span></h2></div></div>
+            <p class="linkedin-section-note">Jobs appear here after LinkedIn confirms an Easy Apply submission.</p>
+            <div id="linkedin-application-list" class="application-list"></div>
+            <div id="linkedin-application-empty" class="empty-state"><span>in</span><h3>No LinkedIn applications yet</h3><p>Sign in to Trackr Job Saver, then apply with LinkedIn Easy Apply.</p></div>
           </section>
           <section id="drives-section" class="drives-section">
             <div class="section-heading"><div><span class="eyebrow">OPPORTUNITIES</span><h2>Drives for you <span class="count-pill" id="drive-count">0</span></h2></div><div class="filter-group" role="group" aria-label="Filter drives"><button class="filter-button active" data-filter="all">All drives</button><button class="filter-button" data-filter="eligible">Eligible</button></div></div>

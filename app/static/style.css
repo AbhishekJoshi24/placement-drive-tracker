@@ -149,6 +149,18 @@ button { cursor: pointer; }
 .profile-stat { margin-top: 15px; color: #27382c; font: 700 19px Manrope, sans-serif; letter-spacing: -.6px; }
 .stat-decoration { width: 120px; height: 120px; position: absolute; right: -78px; bottom: -88px; border: 1px solid rgba(255,255,255,.18); border-radius: 50%; }
 .stat-decoration::after { content: ""; width: 77px; height: 77px; position: absolute; right: 12px; bottom: 12px; border: 1px solid rgba(255,255,255,.17); border-radius: 50%; }
+.linkedin-sync-banner { display: flex; align-items: center; gap: 13px; margin-bottom: 20px; border: 1px solid var(--line); border-radius: 11px; padding: 14px 16px; background: var(--surface); }
+.linkedin-sync-banner[data-state="complete"] { border-color: #b7d4be; background: linear-gradient(110deg, var(--surface), var(--green-pale)); }
+.linkedin-sync-mark { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 9px; background: var(--green); color: #fff; font: 800 17px Manrope, sans-serif; }
+.linkedin-sync-copy { min-width: 0; display: grid; gap: 4px; flex: 1; }
+.linkedin-sync-copy .eyebrow { font-size: 8px; }
+.linkedin-sync-copy strong { font: 700 12px Manrope, sans-serif; }
+.linkedin-sync-copy p, .linkedin-section-note { margin: 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.linkedin-sync-banner .count-pill { flex: 0 0 auto; }
+.linkedin-applications-section { padding-top: 22px; border-top: 1px solid var(--line); }
+.linkedin-applications-section .section-heading { margin-bottom: 7px; }
+.linkedin-applications-section .linkedin-section-note { margin-bottom: 12px; }
+.linkedin-applications-section .empty-state { margin-top: 10px; }
 .analytics-section { margin-top: 29px; }
 .analytics-section .section-heading { margin-bottom: 12px; }
 .analytics-section .section-heading h2, .admin-panel .section-heading h2 { margin-bottom: 0; }
@@ -469,6 +481,9 @@ html:not(.gsap-enabled) .auth-card { animation: enter .55s .12s both ease-out; }
   .stat-card:last-child { grid-column: span 2; min-height: 91px; }
   .profile-stat { margin-top: 9px; }
   .application-list { grid-template-columns: 1fr; }
+  .linkedin-sync-banner { align-items: flex-start; gap: 9px; padding: 12px; }
+  .linkedin-sync-banner .count-pill { margin-left: auto; }
+  .linkedin-sync-copy strong { font-size: 11px; }
   .analytics-stats, .admin-stats { gap: 6px; }
   .analytics-stat { padding: 10px 8px; }
   .analytics-stat strong { font-size: 18px; }
